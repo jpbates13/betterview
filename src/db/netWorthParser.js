@@ -23,7 +23,7 @@ const cleanLines = (text) => String(text || '')
  * Reads the Net worth page. Returns null when the text doesn't look like that page.
  *
  * Fidelity's copy puts each account on two lines:
- *   "Card 2-$30.00CreditCard2 days ago"   name, balance, type (with last 4), last updated
+ *   "Card 2-$30.00CreditCard2 days ago"      name, balance, type (with last 4), last updated
  *   "Example Card Co - via Direct Web API"        institution
  * and each group or category on one line with nothing after the total ("Loans -$120,000.00").
  */
@@ -69,7 +69,7 @@ export function parseFidelityNetWorth(text, { today } = {}) {
     }
     if (!group) continue;
 
-    // Category breakdown at the top of a group: "Investments" then "$275,941.2343.73%".
+    // Category breakdown at the top of a group: "Investments" then "$60,000.0027.97%".
     if (/%$/.test(line)) continue;
 
     const total = line.match(totalLine);
@@ -164,7 +164,7 @@ const LIABILITY_CATEGORY = /credit|loan|mortgage|liabilit|debt/i;
 
 /**
  * Reads the 2026-12 layout, where the summary gives each total under its label
- *   "Assets" / "$630,756.93" / "Liabilities" / "-$231,616.00"
+ *   "Assets" / "$214,500.00" / "Liabilities" / "-$120,075.00"
  * and, under "Net worth accounts", each category is one line ("Credit cards -$188.00") and
  * each account a block of lines:
  *   name / balance (or "Access balance info") / type / optional " - 1234" / last updated / institution
