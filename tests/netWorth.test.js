@@ -70,6 +70,58 @@ describe('Fidelity net worth page', () => {
   });
 });
 
+// The same anonymized figures in the layout Fidelity switched to in Dec 2026: one field per line.
+const pageDec2026 = readFileSync(new URL('./fixtures/fidelity-net-worth-2026-12.txt', import.meta.url), 'utf8');
+
+describe('Fidelity net worth page, Dec 2026 layout', () => {
+  const parsed = parseFidelityNetWorth(pageDec2026);
+
+  it('reads the totals and the "As of Dec-03-2026" date', () => {
+    expect(parsed.date).toBe('2026-12-03');
+    expect(parsed.netWorth).toBe(339710.25);
+    expect(parsed.assets).toBe(539750.75);
+    expect(parsed.liabilities).toBe(-200040.5);
+    expect(parsed.warnings).toEqual([]);
+  });
+
+  it('reads the same categories and accounts as the old layout', () => {
+    const old = parseFidelityNetWorth(page);
+    expect(parsed.categories).toEqual(old.categories);
+    expect(parsed.accounts).toHaveLength(19);
+    const oldByName = Object.fromEntries(old.accounts.map((a) => [a.name, a]));
+    // Only the freshness text differs between the two fixtures.
+    for (const { updated, ...rest } of parsed.accounts) {
+      expect(updated).toBeTruthy();
+      const { updated: _ignored, ...before } = oldByName[rest.name];
+      expect(rest).toEqual(before);
+    }
+  });
+
+  it('reads each block of lines into one account', () => {
+    const byName = Object.fromEntries(parsed.accounts.map((a) => [a.name, a]));
+    expect(byName['Cash Management']).toEqual({
+      group: 'asset', category: 'Cash equivalents', name: 'Cash Management', balance: 8400.25,
+      type: 'Cash management', mask: '1111', updated: 'Just now', institution: 'Fidelity Investments',
+    });
+    expect(byName['Acme Retirement Benefit Plan']).toMatchObject({ balance: null, type: 'Defined benefits', mask: '001', updated: '2 mins ago' });
+    expect(byName['(M) Home']).toMatchObject({ category: 'Real estate', updated: '09/12/2025', institution: 'Manual Entry' });
+    expect(byName['1 EXAMPLE STREET UNIT 2, SPRINGFIELD, MA 01101']).toMatchObject({
+      group: 'liability', category: 'Loans', balance: -200000, type: 'Mortgage', institution: 'Example Home Loans - via Direct Web Access',
+    });
+  });
+
+  it('copes with tabs and Windows line endings', () => {
+    const again = parseFidelityNetWorth(pageDec2026.replace(/\n/g, '\r\n').replace('Card 2', 'Card 2\t'));
+    expect(again.accounts).toHaveLength(19);
+    expect(again.warnings).toEqual([]);
+  });
+
+  it('warns when the accounts do not add up to the totals', () => {
+    const off = parseFidelityNetWorth(pageDec2026.replace('ROTH IRA\n$40,000.00', 'ROTH IRA\n$40,100.00'));
+    expect(off.warnings[0]).toMatch(/Asset accounts add up to 539850.75/);
+  });
+});
+
 describe('pasted net worth history', () => {
   it('reads a date and a figure per line in common formats', () => {
     const { points, skipped } = parseNetWorthHistory([
