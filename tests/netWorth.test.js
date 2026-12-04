@@ -116,6 +116,21 @@ describe('Fidelity net worth page, Dec 2026 layout', () => {
     expect(again.warnings).toEqual([]);
   });
 
+  it('reads accounts copied as tab-separated table cells or with odd spaces', () => {
+    const tabbed = pageDec2026
+      .replace('Cash Management\n$3,400.00\nCash management\n - 1111\nJust now\n', 'Cash Management\t$3,400.00\tCash management - 1111\tJust now\n')
+      .replace('Card 2\n-$50.00\nCreditCard\n2 mins ago\n', 'Card 2 \u2212$50.00 CreditCard 2 mins ago\n')
+      .replace(/ /g, '\u00a0');
+    const again = parseFidelityNetWorth(tabbed);
+    expect(again.accounts).toEqual(parsed.accounts);
+    expect(again.warnings).toEqual([]);
+  });
+
+  it('quotes the lines under the heading when it finds no accounts', () => {
+    const odd = parseFidelityNetWorth(pageDec2026.replace(/Net worth accounts\nDownload\n[\s\S]*?Did you find/, 'Net worth accounts\nSomething new\nDid you find'));
+    expect(odd.warnings.at(-1)).toMatch(/No account lines found.*"Something new"/);
+  });
+
   it('warns when the accounts do not add up to the totals', () => {
     const off = parseFidelityNetWorth(pageDec2026.replace('ROTH IRA\n$12,000.00', 'ROTH IRA\n$12,100.00'));
     expect(off.warnings[0]).toMatch(/Asset accounts add up to 214600.00/);
