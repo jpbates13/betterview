@@ -14,10 +14,15 @@ const UPDATED_ALONE = new RegExp(`^(?:${UPDATED})$`, 'i');
 // Section ends: everything after these is links and disclaimers.
 const END_OF_ACCOUNTS = /^(Hidden accounts|Edit non-Fidelity accounts|Download summary|Did you find this page helpful)/i;
 
-const cleanLines = (text) => String(text || '')
+// Browsers copy odd spaces (no-break, narrow, zero-width) and minus signs; make them plain.
+// With splitTabs, cells copied from a table row become lines of their own.
+const cleanLines = (text, { splitTabs = false } = {}) => String(text || '')
   .replace(/\r\n?/g, '\n')
-  .split('\n')
-  .map((line) => line.replace(/[\u00a0\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim());
+  .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+  .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
+  .replace(/[\u2212\u2013](?=\s?\$)/g, '-')
+  .split(splitTabs ? /[\n\t]/ : '\n')
+  .map((line) => line.replace(/\t+/g, ' ').replace(/\s{2,}/g, ' ').trim());
 
 /**
  * Reads the Net worth page. Returns null when the text doesn't look like that page.
@@ -120,7 +125,7 @@ export function parseFidelityNetWorth(text, { today } = {}) {
 
   // Since 2026-12 the page puts each total and each account field on a line of its own.
   if (accounts.length === 0) {
-    const blocks = parseAccountBlocks(lines);
+    const blocks = parseAccountBlocks(text);
     if (blocks) {
       categories.push(...blocks.categories);
       accounts.push(...blocks.accounts);
@@ -138,7 +143,15 @@ export function parseFidelityNetWorth(text, { today } = {}) {
 
   const warnings = [];
   if (!asOf) warnings.push('No "As of" date found; using today.');
-  if (accounts.length === 0) warnings.push('No account lines found; only the total will be saved.');
+  if (accounts.length === 0) {
+    // Show what came after the heading, so a new page layout can be diagnosed from the warning.
+    const raw = String(text).split(/\r?\n/).filter((line) => line.trim());
+    const at = raw.findIndex((line) => /Net worth accounts/i.test(line));
+    const sample = at >= 0
+      ? ` The lines after "Net worth accounts" were: ${JSON.stringify(raw.slice(at + 1, at + 5))}`
+      : ' The page has no "Net worth accounts" heading.';
+    warnings.push(`No account lines found; only the total will be saved.${sample}`);
+  }
   if (totals.assets !== null && accounts.length > 0 && Math.abs(sum('asset') - totals.assets) > 0.01) {
     warnings.push(`Asset accounts add up to ${sum('asset').toFixed(2)}, but the page says ${totals.assets.toFixed(2)}.`);
   }
@@ -161,73 +174,106 @@ export function parseFidelityNetWorth(text, { today } = {}) {
 }
 
 const LIABILITY_CATEGORY = /credit|loan|mortgage|liabilit|debt/i;
+// Fidelity's category names, so a category line isn't mistaken for an account with one balance.
+// Case matters: account types such as "cash" and "Mortgage" sit on lines of their own too.
+const KNOWN_CATEGORY = /^(Cash equivalents|Investments|Real estate|Vehicles|Cryptocurrency|Insurance|Other(?: assets| liabilities)?|Credit cards|Loans|Other loans)$/;
 
 /**
  * Reads the 2026-12 layout, where the summary gives each total under its label
- *   "Assets" / "$214,500.00" / "Liabilities" / "-$120,075.00"
+ *   "Assets" / "$630,756.93" / "Liabilities" / "-$231,616.00"
  * and, under "Net worth accounts", each category is one line ("Credit cards -$188.00") and
- * each account a block of lines:
- *   name / balance (or "Access balance info") / type / optional " - 1234" / last updated / institution
+ * each account is its name and balance (or "Access balance info") followed by its type,
+ * " - 1234", when it was updated, and its institution. Those fields come one per line, or
+ * several to a line when the browser copies them as table cells or runs them together.
  * Returns null when there is no "Net worth accounts" section.
  */
-function parseAccountBlocks(lines) {
-  const start = lines.findIndex((line) => /^Net worth accounts$/i.test(line));
+function parseAccountBlocks(text) {
+  const lines = cleanLines(text, { splitTabs: true });
+  const start = lines.findIndex((line) => /^Net worth accounts\b/i.test(line));
   if (start < 0) return null;
 
   const money = new RegExp(`^${MONEY}$`);
   const totals = { assets: null, liabilities: null };
-  for (let i = 0; i < start; i += 1) {
-    const label = lines[i].match(/^(Assets|Liabilities)$/i);
+  const head = lines.slice(0, start).filter(Boolean);
+  for (let i = 0; i < head.length; i += 1) {
+    const label = head[i].match(/^(Assets|Liabilities)(?:\s*(${MONEY}))?$/i);
     const key = label && label[1].toLowerCase();
-    if (key && totals[key] === null && money.test(lines[i + 1] || '')) totals[key] = moneyValue(lines[i + 1]);
+    if (!key || totals[key] !== null) continue;
+    if (label[2]) totals[key] = moneyValue(label[2]);
+    else if (money.test(head[i + 1] || '')) totals[key] = moneyValue(head[i + 1]);
   }
 
   // The section's lines with blanks dropped, up to the disclaimers.
   const section = [];
   for (const line of lines.slice(start + 1)) {
     if (END_OF_ACCOUNTS.test(line)) break;
-    if (line) section.push(line);
+    if (line && !/^Download$/i.test(line)) section.push(line);
   }
 
+  const UNAVAILABLE = /^Access balance info$/i;
+  const nameAndBalance = new RegExp(`^(.*?[A-Za-z0-9)].*?)\\s*(${MONEY}|Access balance info)(.*)$`, 'i');
+  const isBalance = (line) => money.test(line || '') || UNAVAILABLE.test(line || '');
+  // An account starts with its name, then its balance on the next line or later on the same one.
+  const accountAt = (i) => {
+    const line = section[i];
+    if (!line || isBalance(line)) return null;
+    if (isBalance(section[i + 1])) return { name: line, balance: section[i + 1], rest: '', next: i + 2 };
+    const inline = line.match(nameAndBalance);
+    if (inline) return { name: inline[1].trim(), balance: inline[2], rest: inline[3].trim(), next: i + 1 };
+    return null;
+  };
+  // "Credit cards -$188.00", or a bare "Other" when that category has no total.
   const categoryLine = new RegExp(`^([A-Za-z][A-Za-z &/-]*?)\\s*(${MONEY})$`);
-  const isBalance = (line) => money.test(line || '') || /^Access balance info$/i.test(line || '');
-  const startsAccount = (i) => i < section.length && !categoryLine.test(section[i]) && isBalance(section[i + 1]);
+  const categoryAt = (i) => {
+    const line = section[i];
+    if (!line || isBalance(section[i + 1])) return null;
+    const total = line.match(categoryLine);
+    if (!total) return KNOWN_CATEGORY.test(line) ? { name: line, total: null } : null;
+    const name = total[1].trim();
+    // A one-line "name $balance" is an account unless the name is a category's or accounts follow.
+    const accountsFollow = Boolean(accountAt(i + 1)) || KNOWN_CATEGORY.test(section[i + 1] || '');
+    return KNOWN_CATEGORY.test(name) || accountsFollow ? { name, total: moneyValue(total[2]) } : null;
+  };
+  const isBoundary = (k) => k >= section.length || Boolean(categoryAt(k)) || Boolean(accountAt(k));
 
   const categories = [];
   const accounts = [];
   let category = null;
   let group = 'asset';
   for (let i = 0; i < section.length; i += 1) {
-    const line = section[i];
-    const header = line.match(categoryLine);
-    // A category with no total ("Other") is a header only when an account follows it.
-    if (header || (!isBalance(section[i + 1]) && startsAccount(i + 1))) {
-      category = header ? header[1].trim() : line;
-      const total = header ? moneyValue(header[2]) : null;
-      group = LIABILITY_CATEGORY.test(category) || total < 0 ? 'liability' : 'asset';
-      if (header) categories.push({ group, name: category, total });
+    const header = categoryAt(i);
+    if (header) {
+      category = header.name;
+      group = LIABILITY_CATEGORY.test(category) || header.total < 0 ? 'liability' : 'asset';
+      if (header.total !== null) categories.push({ group, name: category, total: header.total });
       continue;
     }
-    if (!startsAccount(i)) continue; // "Download", "Is anything missing?", "Add other items"
+    const start = accountAt(i);
+    if (!start) continue; // "Is anything missing?", "Add other items"
 
-    const name = line;
-    const balanceLine = section[i + 1];
-    let j = i + 2;
-    const fieldAt = (k) => (k < section.length && !startsAccount(k) && !categoryLine.test(section[k]) ? section[k] : null);
-    const type = fieldAt(j) && !UPDATED_ALONE.test(section[j]) ? section[j++] : '';
-    const maskMatch = fieldAt(j)?.match(/^-\s*(\d{3,4})$/);
-    if (maskMatch) j += 1;
-    const updated = fieldAt(j) && UPDATED_ALONE.test(section[j]) ? section[j++] : '';
-    const institution = fieldAt(j) ?? '';
-    if (institution) j += 1;
+    // Type, last digits and last updated, up to the line that says when it was updated.
+    const fields = start.rest ? [start.rest] : [];
+    let j = start.next;
+    while (!UPDATED_AT_END.test(fields.join(' ')) && fields.length < 3 && !isBoundary(j)) fields.push(section[j++]);
+    if (!UPDATED_AT_END.test(fields.join(' ')) && fields.length > 1) {
+      // Nothing said when it was updated: keep the type and give the rest back.
+      j -= fields.length - (start.rest ? 0 : 1);
+      fields.length = 1;
+    }
+    let rest = fields.join(' ').trim();
+    const updatedMatch = rest.match(UPDATED_AT_END);
+    if (updatedMatch) rest = rest.slice(0, updatedMatch.index).trim();
+    const lastDigits = rest.match(/(?:^|\s)-\s*(\d{3,4})$/);
+    const type = (lastDigits ? rest.slice(0, lastDigits.index) : rest).trim();
+    const institution = isBoundary(j) ? '' : section[j++];
     accounts.push({
       group,
       category: category || (group === 'asset' ? 'Assets' : 'Liabilities'),
-      name,
-      balance: money.test(balanceLine) ? moneyValue(balanceLine) : null,
+      name: start.name,
+      balance: UNAVAILABLE.test(start.balance) ? null : moneyValue(start.balance),
       type,
-      mask: maskMatch ? maskMatch[1] : '',
-      updated,
+      mask: lastDigits ? lastDigits[1] : '',
+      updated: updatedMatch ? updatedMatch[1] : '',
       institution,
     });
     i = j - 1;

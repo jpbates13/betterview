@@ -124,6 +124,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <div className="leading-tight">
             <span className="block font-bold text-sm tracking-tight text-gray-900">BetterView</span>
             <span className="block text-[11px] text-gray-500">Built out of pure financial spite.</span>
+            <span className="block text-[10px] text-gray-400" title="Build">{typeof __BUILD_LABEL__ === 'string' ? __BUILD_LABEL__ : ''}</span>
           </div>
         </div>
         <nav className="flex-1 px-4 py-6 space-y-2">

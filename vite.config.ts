@@ -1,6 +1,17 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { execSync } from 'node:child_process'
+
+// Shown under the app name so you can tell which build a server is running.
+const commit = (() => {
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  } catch {
+    return ''
+  }
+})()
+const buildLabel = [commit, new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC'].filter(Boolean).join(' · ')
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -13,6 +24,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
+    define: { __BUILD_LABEL__: JSON.stringify(buildLabel) },
     server: {
       host,
       port: 9445,
