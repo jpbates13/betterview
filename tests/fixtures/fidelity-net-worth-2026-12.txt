@@ -1,0 +1,212 @@
+[Skip to main content](https://digital.fidelity.com/ftgw/pna/customer/pgc/networth/#navSkipToContent)
+[Fidelity.com Home](https://digital.fidelity.com/ftgw/digital/portfolio/summary)
+
+* [Open an Account](https://www.fidelity.com/open-account/overview)
+* Profile Menu
+   * [Profile](https://digitalservices.fidelity.com/navigate/ent-profile-landing/?poe=fidcom)
+* 
+* [Log Out](https://digital.fidelity.com/prgw/digital/login/full-page?ccview=logout)
+
+* Accounts & Trade
+   * [Portfolio](https://digital.fidelity.com/ftgw/digital/portfolio/summary)
+   * [Full View®](https://digital.fidelity.com/ftgw/pna/customer/pgc/networth/)
+* [Planning](https://digital.fidelity.com/ftgw/digital/planning-summary/)
+* Products & Services
+Investing
+   * [Managing Cash & Credit](https://www.fidelity.com/investing/manage-cash-credit-lending)
+Retirement
+   * [Retirement Accounts](https://www.fidelity.com/retirement/retirement-accounts)
+
+Planning
+[Summary](https://digital.fidelity.com/ftgw/digital/planning-summary/)
+[Retirement](https://digital.fidelity.com/ftgw/pna/customer/planning/goals/retirement/planning/retirement-analysis/)
+[Net worth](https://digital.fidelity.com/ftgw/pna/customer/pgc/networth/)
+[Spending](https://digital.fidelity.com/ftgw/pna/customer/planning/spending/)
+Hidden accounts (1)
+Link accounts
+Edit non-Fidelity accounts
+Net worth
+$94,425.00
++$1,234.56 (+1.32%) Last 90 days
+Assets
+$214,500.00
+Liabilities
+-$120,075.00
+As of Dec-03-2026
+Get a more complete picture
+Adding your non-Fidelity accounts can help us provide a more complete assessment of your financial picture.
+Add a non-Fidelity account
+Net worth
+$94,425.00
++$1,234.56 (+1.32%) change over selected time period
+Accounts not included 1 of 20
+
+Chart
+Line chart with 91 data points.
+The chart has 1 X axis displaying categories.
+The chart has 1 Y axis displaying values. Data ranges from 90000.00 to 94425.00.
+End of interactive chart.
+View as a table
+1M
+3M
+YTD
+1Y
+Breakdown
+Assets
+Liabilities
+
+* Cash equivalents (2.10%)$4,500.00
+* Investments (27.97%)$60,000.00
+* Real estate (69.93%)$150,000.00
+* Other (0.00%)$0.00
+
+Total$214,500.00
+As of 06:55 p.m. ET Dec-03-2026
+View detailed holdings on portfolio performance. The Fidelity experience may not include all external and manual accounts, depending on where they were originally labeled.
+View detailed holdings on Portfolio performance
+Not all of your account info is up to date
+View
+Debt paydown
+As of Nov-27-2026
+Outstanding principal$120,000.00
+Outstanding interest$80,000.00
+Total remaining cost
+
+
+$200,000.00
+Trend
+Table
+Chart
+Chart with 2 data series.
+The chart shown here are the principal and remaining interest cost to be paid for your loans
+The chart has 1 X axis displaying values. age range: 30 to 50.
+The chart has 1 Y axis displaying values. Remaining cost range
+Calculate extra payments
+Net worth accounts
+Download
+Cash equivalents$4,500.00
+SAVINGS A
+$1,000.00
+cash
+7 hours ago
+Example Bank - via Direct Web Access
+SAVINGS B
+$0.00
+cash
+7 hours ago
+Example Bank - via Direct Web Access
+Cash Management
+$3,400.00
+Cash management
+ - 1111
+Just now
+Fidelity Investments
+CHECKING C
+$100.00
+cash
+151 weeks ago
+Sample Credit Union - via Direct Web Service
+Investments$60,000.00
+Brokerage 1
+$10,000.00
+Brokerage
+ - 2222
+2 mins ago
+Fidelity Investments
+ACME CORP 401(K) PLAN
+$30,000.00
+Defined contributions
+ - 3333
+2 mins ago
+Fidelity Investments
+Acme Retirement Benefit Plan
+Access balance info
+Defined benefits
+ - 001
+2 mins ago
+Fidelity Investments
+Brokerage 2
+$0.00
+Brokerage
+ - 4444
+2 mins ago
+Fidelity Investments
+Brokerage 3
+$2,000.00
+Brokerage
+ - 5555
+2 mins ago
+Fidelity Investments
+ROTH IRA
+$12,000.00
+Brokerage
+ - 6666
+2 mins ago
+Fidelity Investments
+Brokerage 4
+$1,000.00
+Brokerage
+ - 7777
+2 mins ago
+Fidelity Investments
+Brokerage 5
+$5,000.00
+Brokerage
+ - 8888
+2 mins ago
+Fidelity Investments
+Traditional IRA
+$0.00
+Brokerage
+ - 9999
+2 mins ago
+Fidelity Investments
+Real estate$150,000.00
+(M) Home
+$150,000.00
+Residence
+01/15/2025
+Manual Entry
+Other
+Is anything missing?
+If you want to include any other assets, like a piece of artwork or a boat, you can add it here.
+Add other items
+Credit cards -$75.00
+Card 1
+$0.00
+CreditCard
+2 mins ago
+Example Card Co - via Direct Web API
+Card 2
+-$50.00
+CreditCard
+2 mins ago
+Example Card Co - via Direct Web API
+Card 3-1234
+$0.00
+CreditCard
+18 hours ago
+Sample Bank Online
+Card 4
+-$25.00
+CreditCard
+2 mins ago
+Example Bank - via Direct Web Access
+Loans -$120,000.00
+1 EXAMPLE STREET UNIT 2, SPRINGFIELD, MA 01101
+-$120,000.00
+Mortgage
+6 days ago
+Example Home Loans - via Direct Web Access
+Did you find this page helpful?
+Yes
+No
+Information about your Net worth:
+AccountsNet Worth
+Keep in mind that investing involves risk. The value of your investment will fluctuate over time and you may gain or lose money.
+Account balances may be over- or under-stated as a result of transactions pending settlement and short positions.
+Fidelity Brokerage Services LLC, member NYSE, [SIPC](https://www.sipc.org/), 900 Salem Street, Smithfield, RI 02917
+972557.18.0
+Copyright 1998-2026 FMR LLC. All rights reserved.
+[Terms of UseOpens in a new window](https://www.fidelity.com/terms-of-use)[PrivacyOpens in a new window](https://www.fidelity.com/privacy-policy)
+[This is for persons in the U.S. only.](https://www.fidelity.com/terms-of-use#For)

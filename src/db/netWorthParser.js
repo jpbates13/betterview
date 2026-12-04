@@ -7,7 +7,9 @@ const MONEY = String.raw`[-−]?\s?\$\s?[\d,]+(?:\.\d{1,2})?`;
 const moneyValue = (text) => parseAmount(String(text).replace(/\s/g, ''));
 
 // How fresh Fidelity says a balance is: "Just now", "7 hours ago", or a date for manual entries.
-const UPDATED_AT_END = /\s*(Just now|\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago|\d{1,2}\/\d{1,2}\/\d{4})$/i;
+const UPDATED = String.raw`Just now|\d+\s+(?:second|min(?:ute)?|hour|day|week|month|year)s?\s+ago|\d{1,2}\/\d{1,2}\/\d{4}`;
+const UPDATED_AT_END = new RegExp(`\\s*(${UPDATED})$`, 'i');
+const UPDATED_ALONE = new RegExp(`^(?:${UPDATED})$`, 'i');
 
 // Section ends: everything after these is links and disclaimers.
 const END_OF_ACCOUNTS = /^(Hidden accounts|Edit non-Fidelity accounts|Download summary|Did you find this page helpful)/i;
@@ -31,7 +33,9 @@ export function parseFidelityNetWorth(text, { today } = {}) {
   let asOf = null;
   let netWorth = null;
   for (let i = 0; i < lines.length; i += 1) {
-    const asOfMatch = lines[i].match(/^As of\s+(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    // "As of 10/12/2026" (2026-10 layout) or "As of Dec-03-2026" (2026-12 layout). Later lines
+    // like "As of 06:55 p.m. ET Dec-03-2026" or the debt paydown's own date come after the first.
+    const asOfMatch = lines[i].match(/^As of\s+(\d{1,2}\/\d{1,2}\/\d{4}|[A-Za-z]{3,9}-\d{1,2}-\d{4})$/i);
     if (asOfMatch && !asOf) asOf = parseDateToIso(asOfMatch[1], 'MDY');
     if (netWorth === null && /^Net worth$/i.test(lines[i])) {
       const next = lines.slice(i + 1, i + 3).find((line) => new RegExp(`^${MONEY}$`).test(line));
@@ -114,6 +118,17 @@ export function parseFidelityNetWorth(text, { today } = {}) {
     }
   }
 
+  // Since 2026-12 the page puts each total and each account field on a line of its own.
+  if (accounts.length === 0) {
+    const blocks = parseAccountBlocks(lines);
+    if (blocks) {
+      categories.push(...blocks.categories);
+      accounts.push(...blocks.accounts);
+      if (totals.assets === null) totals.assets = blocks.totals.assets;
+      if (totals.liabilities === null) totals.liabilities = blocks.totals.liabilities;
+    }
+  }
+
   if (accounts.length === 0 && netWorth === null) return null;
 
   const sum = (g) => round2(accounts.filter((a) => a.group === g).reduce((acc, a) => acc + (a.balance ?? 0), 0));
@@ -143,6 +158,81 @@ export function parseFidelityNetWorth(text, { today } = {}) {
     accounts,
     warnings,
   };
+}
+
+const LIABILITY_CATEGORY = /credit|loan|mortgage|liabilit|debt/i;
+
+/**
+ * Reads the 2026-12 layout, where the summary gives each total under its label
+ *   "Assets" / "$630,756.93" / "Liabilities" / "-$231,616.00"
+ * and, under "Net worth accounts", each category is one line ("Credit cards -$188.00") and
+ * each account a block of lines:
+ *   name / balance (or "Access balance info") / type / optional " - 1234" / last updated / institution
+ * Returns null when there is no "Net worth accounts" section.
+ */
+function parseAccountBlocks(lines) {
+  const start = lines.findIndex((line) => /^Net worth accounts$/i.test(line));
+  if (start < 0) return null;
+
+  const money = new RegExp(`^${MONEY}$`);
+  const totals = { assets: null, liabilities: null };
+  for (let i = 0; i < start; i += 1) {
+    const label = lines[i].match(/^(Assets|Liabilities)$/i);
+    const key = label && label[1].toLowerCase();
+    if (key && totals[key] === null && money.test(lines[i + 1] || '')) totals[key] = moneyValue(lines[i + 1]);
+  }
+
+  // The section's lines with blanks dropped, up to the disclaimers.
+  const section = [];
+  for (const line of lines.slice(start + 1)) {
+    if (END_OF_ACCOUNTS.test(line)) break;
+    if (line) section.push(line);
+  }
+
+  const categoryLine = new RegExp(`^([A-Za-z][A-Za-z &/-]*?)\\s*(${MONEY})$`);
+  const isBalance = (line) => money.test(line || '') || /^Access balance info$/i.test(line || '');
+  const startsAccount = (i) => i < section.length && !categoryLine.test(section[i]) && isBalance(section[i + 1]);
+
+  const categories = [];
+  const accounts = [];
+  let category = null;
+  let group = 'asset';
+  for (let i = 0; i < section.length; i += 1) {
+    const line = section[i];
+    const header = line.match(categoryLine);
+    // A category with no total ("Other") is a header only when an account follows it.
+    if (header || (!isBalance(section[i + 1]) && startsAccount(i + 1))) {
+      category = header ? header[1].trim() : line;
+      const total = header ? moneyValue(header[2]) : null;
+      group = LIABILITY_CATEGORY.test(category) || total < 0 ? 'liability' : 'asset';
+      if (header) categories.push({ group, name: category, total });
+      continue;
+    }
+    if (!startsAccount(i)) continue; // "Download", "Is anything missing?", "Add other items"
+
+    const name = line;
+    const balanceLine = section[i + 1];
+    let j = i + 2;
+    const fieldAt = (k) => (k < section.length && !startsAccount(k) && !categoryLine.test(section[k]) ? section[k] : null);
+    const type = fieldAt(j) && !UPDATED_ALONE.test(section[j]) ? section[j++] : '';
+    const maskMatch = fieldAt(j)?.match(/^-\s*(\d{3,4})$/);
+    if (maskMatch) j += 1;
+    const updated = fieldAt(j) && UPDATED_ALONE.test(section[j]) ? section[j++] : '';
+    const institution = fieldAt(j) ?? '';
+    if (institution) j += 1;
+    accounts.push({
+      group,
+      category: category || (group === 'asset' ? 'Assets' : 'Liabilities'),
+      name,
+      balance: money.test(balanceLine) ? moneyValue(balanceLine) : null,
+      type,
+      mask: maskMatch ? maskMatch[1] : '',
+      updated,
+      institution,
+    });
+    i = j - 1;
+  }
+  return { totals, categories, accounts };
 }
 
 const DATE_PATTERNS = [
