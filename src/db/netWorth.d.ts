@@ -25,3 +25,8 @@ export function getNetWorthGoal(db: DbApi): Promise<{ amount: number; label: str
 export function setNetWorthGoal(db: DbApi, goal: { amount: number | string; label?: string } | null): Promise<void>;
 export function getLoanRate(db: DbApi): Promise<number | null>;
 export function setLoanRate(db: DbApi, rate: number | string | null): Promise<void>;
+export function getCategoryOverrides(db: DbApi): Promise<Record<string, string>>;
+export function setCategoryOverride(db: DbApi, key: string, category: string | null): Promise<void>;
+export interface LoanOrigin { date: string; amount: number; termYears: number | null }
+export function getLoanOrigin(db: DbApi): Promise<LoanOrigin | null>;
+export function setLoanOrigin(db: DbApi, origin: { date: string; amount: number | string; termYears?: number | string | null } | null): Promise<void>;

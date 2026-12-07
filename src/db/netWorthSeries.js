@@ -321,3 +321,90 @@ export function amortize({ from, balance, ratePct, principalPerMonth, months = 6
   }
   return { points, reached: null, payment: round2(payment) };
 }
+
+const USUAL_TERMS = [36, 48, 60, 72, 84, 120, 180, 240, 360];
+const monthsFrom = (from, to) => {
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  return (ty - fy) * 12 + (tm - fm) + (td >= fd ? 0 : -1);
+};
+
+/**
+ * The loan's original schedule, worked out from where it started and where it is now.
+ * Without `termMonths`, the term is guessed as the shortest usual one (3 to 30 years) that
+ * fits; extra principal only shortens a loan, so a fit below a usual term means you're ahead of it.
+ * Returns null when there isn't a month of history or the numbers can't be a loan.
+ */
+export function loanSchedule({ originDate, amount, ratePct, asOf, balance, termMonths: givenTerm = null }) {
+  const r = ratePct / 1200;
+  const k = monthsFrom(originDate, asOf);
+  if (!(r > 0) || !(amount > 0) || k < 1 || !(balance >= 0) || balance >= amount * (1 + r) ** k) return null;
+  const growth = (1 + r) ** k;
+  // The level payment that would bring the original balance down to today's in k months.
+  const paidSoFar = ((amount * growth - balance) * r) / (growth - 1);
+  const fitted = paidSoFar > amount * r ? -Math.log(1 - (amount * r) / paidSoFar) / Math.log(1 + r) : Infinity;
+  const termMonths = givenTerm || (USUAL_TERMS.find((t) => t >= fitted - 6) ?? null);
+  if (termMonths === null) return null;
+  const payment = (amount * r) / (1 - (1 + r) ** -termMonths);
+  const balanceAt = (m) => Math.max(0, amount * (1 + r) ** m - (payment * ((1 + r) ** m - 1)) / r);
+  const scheduled = balanceAt(k);
+  // Where on the schedule today's balance sits, in months.
+  const onSchedule = balance <= 0 ? termMonths
+    : Math.log((payment / r - balance) / (payment / r - amount)) / Math.log(1 + r);
+  const points = [];
+  for (let m = 0; m <= termMonths; m += 3) points.push({ date: addMonths(originDate, m), value: round2(balanceAt(m)) });
+  return {
+    termMonths,
+    guessed: !givenTerm,
+    payment: round2(payment),
+    scheduledBalance: round2(scheduled),
+    ahead: round2(scheduled - balance),
+    monthsAhead: Math.max(0, Math.round(onSchedule - k)),
+    payoffDate: addMonths(originDate, termMonths),
+    points,
+  };
+}
+
+// ── Category overrides ─────────────────────────────────────────────────────────
+/** The categories an account can be moved to, by group. */
+export const CATEGORY_CHOICES = {
+  asset: ['Cash equivalents', 'Investments', 'Real estate', 'Other assets'],
+  liability: ['Credit cards', 'Loans', 'Other debts'],
+};
+
+/**
+ * One snapshot with your chosen categories in place of Fidelity's. Each moved account
+ * keeps Fidelity's in `fidelityCategory`, and the page's category totals move with it.
+ * `overrides` maps accountKey to a category; one in the other group is ignored.
+ */
+export function applyCategoryOverrides(point, overrides) {
+  if (!overrides || !point.accounts?.length) return point;
+  const moved = [];
+  const accounts = point.accounts.map((a) => {
+    const to = overrides[accountKey(a)];
+    if (!to || to === a.category || !CATEGORY_CHOICES[a.group]?.includes(to)) return a;
+    moved.push({ group: a.group, from: a.category, to, balance: a.balance ?? 0 });
+    return { ...a, category: to, fidelityCategory: a.category };
+  });
+  if (moved.length === 0) return point;
+  if (!point.categories?.length) return { ...point, accounts };
+
+  const totals = new Map(point.categories.map((c) => [`${c.group}|${c.name}`, { ...c }]));
+  for (const m of moved) {
+    const from = totals.get(`${m.group}|${m.from}`);
+    if (from) from.total = round2(from.total - m.balance);
+    const key = `${m.group}|${m.to}`;
+    const to = totals.get(key);
+    if (to) to.total = round2(to.total + m.balance);
+    else {
+      // A category the page had no total for: total up every account now in it.
+      const sum = accounts.filter((a) => a.group === m.group && a.category === m.to).reduce((s, a) => s + (a.balance ?? 0), 0);
+      totals.set(key, { group: m.group, name: m.to, total: round2(sum) });
+    }
+  }
+  // Drop a category the moves emptied out.
+  const categories = [...totals.values()].filter((c) => (
+    Math.abs(c.total) >= 0.005 || accounts.some((a) => a.group === c.group && a.category === c.name)
+  ));
+  return { ...point, categories, accounts };
+}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { money } from '../planning/shared';
-import { accountKey } from '../../db/netWorthSeries.js';
+import { accountKey, CATEGORY_CHOICES } from '../../db/netWorthSeries.js';
 import type { NetWorthAccount, NetWorthCategory, NetWorthWithOutside } from '../../types';
 import AccountHistory from './AccountHistory';
 
@@ -18,6 +18,7 @@ export default function AccountBreakdown({
   assets,
   liabilities,
   history,
+  onRecategorize,
 }: {
   categories: NetWorthCategory[];
   accounts: NetWorthAccount[];
@@ -26,6 +27,8 @@ export default function AccountBreakdown({
   liabilities?: number | null;
   /** When given, each account opens its balance history. */
   history?: NetWorthWithOutside[];
+  /** When given, an open account can be moved to another category (null puts it back). */
+  onRecategorize?: (key: string, category: string | null) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const previousByKey = new Map((previous ?? []).map((a) => [accountKey(a), a]));
@@ -76,6 +79,7 @@ export default function AccountBreakdown({
                                 <div className="min-w-0 flex-1">
                                     <p className="text-sm text-gray-900 truncate">{a.name}</p>
                                     <p className="text-xs text-gray-500 truncate">{detail}{a.updated ? ` · ${a.updated}` : ''}</p>
+                                    {a.fidelityCategory && <p className="text-xs text-gray-500 truncate">Moved from {a.fidelityCategory}</p>}
                                   </div>
                                   <div className="text-right shrink-0">
                                     <p className={`tabular-nums text-sm ${a.balance !== null && a.balance < 0 ? 'text-red-700' : 'text-gray-900'}`}>
@@ -104,6 +108,31 @@ export default function AccountBreakdown({
                                   <Chevron className="h-4 w-4 mt-0.5 shrink-0 text-gray-400" aria-hidden="true" />
                                   {body}
                                 </button>
+                                {isOpen && onRecategorize && (
+                                  <div className="flex flex-wrap items-center gap-2 pl-6 pt-1 text-xs text-gray-600">
+                                    <label className="flex items-center gap-2">
+                                      Category
+                                      <select
+                                        className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                                        value={a.category}
+                                        onChange={(e) => onRecategorize(
+                                          accountKey(a),
+                                          e.target.value === (a.fidelityCategory ?? a.category) && a.fidelityCategory ? null : e.target.value,
+                                        )}
+                                      >
+                                        {[...new Set([...CATEGORY_CHOICES[a.group], a.fidelityCategory ?? a.category])].map((c) => (
+                                          <option key={c} value={c}>{c}{c === (a.fidelityCategory ?? a.category) ? ' (Fidelity)' : ''}</option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    {a.fidelityCategory && (
+                                      <button type="button" className="text-primary-600 hover:underline" onClick={() => onRecategorize(accountKey(a), null)}>
+                                        Use Fidelity's
+                                      </button>
+                                    )}
+                                    <span className="text-gray-500">Applies to every snapshot, including future pastes.</span>
+                                  </div>
+                                )}
                                 {isOpen && <AccountHistory history={history} accountKey={accountKey(a)} />}
                               </>
                             );

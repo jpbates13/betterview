@@ -4,7 +4,7 @@ import { makeDb } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { daysOld, parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
 import {
-  addOutsideAccounts, balanceOn, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
+  addOutsideAccounts, balanceOn, getCategoryOverrides, setCategoryOverride, getLoanOrigin, setLoanOrigin, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
   importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setAccountAddsToNetWorth, setNetWorthPoint,
 } from '../src/db/netWorth.js';
 
@@ -340,6 +340,36 @@ describe('net worth goal', () => {
     await expect(setNetWorthGoal(db, { amount: 'lots' })).rejects.toThrow(/goal amount/);
     await setNetWorthGoal(db, null);
     expect(await getNetWorthGoal(db)).toBeNull();
+  });
+});
+
+describe('loan origin', () => {
+  it('saves, checks and clears the start date and original balance', async () => {
+    const db = await freshDb();
+    expect(await getLoanOrigin(db)).toBeNull();
+    await setLoanOrigin(db, { date: '2020-06-01', amount: '$250,000' });
+    expect(await getLoanOrigin(db)).toEqual({ date: '2020-06-01', amount: 250000, termYears: null });
+    await setLoanOrigin(db, { date: '2020-06-01', amount: '250000', termYears: '30' });
+    expect(await getLoanOrigin(db)).toEqual({ date: '2020-06-01', amount: 250000, termYears: 30 });
+    await expect(setLoanOrigin(db, { date: '2020-06-01', amount: '1000', termYears: '2.5' })).rejects.toThrow(/whole years/);
+    await expect(setLoanOrigin(db, { date: '', amount: '1000' })).rejects.toThrow(/date the loan started/);
+    await expect(setLoanOrigin(db, { date: '2020-06-01', amount: 'x' })).rejects.toThrow(/original loan balance/);
+    await setLoanOrigin(db, { date: '', amount: '' });
+    expect(await getLoanOrigin(db)).toBeNull();
+  });
+});
+
+describe('category overrides', () => {
+  it('keeps your categories apart from what each paste saves', async () => {
+    const db = await freshDb();
+    expect(await getCategoryOverrides(db)).toEqual({});
+    await setCategoryOverride(db, 'Checking|1234|Bank', 'Investments');
+    await setCategoryOverride(db, 'Card|9|Bank', 'Other debts');
+    expect(await getCategoryOverrides(db)).toEqual({ 'Checking|1234|Bank': 'Investments', 'Card|9|Bank': 'Other debts' });
+    await setCategoryOverride(db, 'Card|9|Bank', null);
+    expect(await getCategoryOverrides(db)).toEqual({ 'Checking|1234|Bank': 'Investments' });
+    await setCategoryOverride(db, 'Checking|1234|Bank', null);
+    expect(await getCategoryOverrides(db)).toEqual({});
   });
 });
 
