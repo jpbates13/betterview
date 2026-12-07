@@ -6,7 +6,7 @@ import {
   pointBefore, saveNetWorthSnapshot, setCategoryOverride, setNetWorthPoint,
 } from '../../db/netWorth.js';
 import {
-  applyCategoryOverrides, CATEGORY_CHOICES, outsideKey, withOutsideCategories,
+  applyCategoryOverrides, CATEGORY_CHOICES, outsideKey, unifyAccounts, withOutsideCategories,
 } from '../../db/netWorthSeries.js';
 import { parseFidelityNetWorth, parseNetWorthHistory } from '../../db/netWorthParser.js';
 import { Empty, ErrorNote, Kpi, Loading, Section, SuccessNote } from '../planning/ui';
@@ -65,7 +65,7 @@ export default function NetWorthHistorySection() {
     async (db: DbApi) => {
       // Snapshots keep Fidelity's categories; the ones you picked are laid over them here.
       const overrides = await getCategoryOverrides(db);
-      const history = (await getNetWorthHistory(db)).map((p) => applyCategoryOverrides(p, overrides));
+      const history = unifyAccounts(await getNetWorthHistory(db)).map((p) => applyCategoryOverrides(p, overrides));
       return { history: withOutsideCategories(addOutsideAccounts(history, await getOutsideAccounts(db)), overrides), overrides };
     },
     [],

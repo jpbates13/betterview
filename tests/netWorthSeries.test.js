@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -257,5 +257,29 @@ describe('outside account categories', () => {
   it('leaves history alone without outside overrides', () => {
     const history = [point];
     expect(withOutsideCategories(history, { 'Checking||Bank': 'Investments' })).toBe(history);
+  });
+});
+
+describe('unifyAccounts', () => {
+  const account = (mask, type) => ({ group: 'asset', category: 'Investments', name: 'Brokerage A', balance: 100, type, mask, updated: '', institution: 'Bank' });
+  const history = [
+    { date: '2026-01-01', accounts: [account('', 'Brokerage - 123410 mins ago')] },
+    { date: '2026-01-02', accounts: [account('', 'Brokerage -')] },
+    { date: '2026-01-03', accounts: [account('1234', 'Brokerage')] },
+  ];
+
+  it('gives snapshots that missed the last digits the ones the others agree on', () => {
+    const unified = unifyAccounts(history);
+    expect(unified.map((p) => accountKey(p.accounts[0]))).toEqual(Array(3).fill('Brokerage A|1234|Bank'));
+    expect(unified[0].accounts[0].type).toBe('Brokerage');
+    expect(history[0].accounts[0].mask).toBe('');
+    const overrides = { 'Brokerage A|1234|Bank': 'Cash equivalents' };
+    expect(unified.map((p) => applyCategoryOverrides(p, overrides).accounts[0].category)).toEqual(Array(3).fill('Cash equivalents'));
+    expect(accountSeries(unified, 'Brokerage A|1234|Bank')).toHaveLength(3);
+  });
+
+  it('leaves an account alone when its name has more than one set of digits', () => {
+    const two = [...history, { date: '2026-01-04', accounts: [account('9999', 'Brokerage')] }];
+    expect(unifyAccounts(two)[0].accounts[0].mask).toBe('');
   });
 });
