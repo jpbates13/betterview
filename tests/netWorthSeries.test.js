@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, paceRange, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -281,5 +281,27 @@ describe('unifyAccounts', () => {
   it('leaves an account alone when its name has more than one set of digits', () => {
     const two = [...history, { date: '2026-01-04', accounts: [account('9999', 'Brokerage')] }];
     expect(unifyAccounts(two)[0].accounts[0].mask).toBe('');
+  });
+});
+
+describe('paceRange', () => {
+  const monthly = (paces) => {
+    let value = 10000;
+    return [{ date: '2020-01-31', netWorth: value }, ...paces.map((p, i) => {
+      value += p;
+      return { date: new Date(Date.UTC(2020, i + 2, 0)).toISOString().slice(0, 10), netWorth: value };
+    })];
+  };
+
+  it('needs enough 12-month stretches', () => {
+    expect(paceRange(monthly(Array(14).fill(500)))).toBeNull();
+    expect(paceRange(monthly(Array(18).fill(500)))).toEqual({ low: 500, mid: 500, high: 500, samples: 7 });
+  });
+
+  it('spreads with slow and fast years', () => {
+    const r = paceRange(monthly([...Array(12).fill(200), ...Array(12).fill(1000), ...Array(12).fill(400)]));
+    expect(r.low).toBeLessThan(500);
+    expect(r.high).toBeGreaterThan(700);
+    expect(r.low).toBeLessThan(r.high);
   });
 });

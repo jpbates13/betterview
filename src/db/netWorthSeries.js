@@ -296,6 +296,31 @@ export function project({ from, value, perMonth, target = null, months = 120 }) 
   return { points, reached: null };
 }
 
+/**
+ * How fast net worth has grown over every 12-month stretch the history covers (one ending
+ * at each month end), per month: the slow end (20th percentile), the middle and the fast
+ * end (80th). Null with fewer than six stretches to go on.
+ */
+export function paceRange(history, { months = 12, minSamples = 6 } = {}) {
+  if (history.length < 2) return null;
+  const first = history[0].date;
+  const last = history[history.length - 1].date;
+  const paces = [];
+  for (let end = addMonths(first, months); end <= last; end = addMonths(end, 1)) {
+    const now = valueOn(history, end);
+    const then = valueOn(history, addMonths(end, -months));
+    if (now !== null && then !== null) paces.push((now - then) / months);
+  }
+  if (paces.length < minSamples) return null;
+  paces.sort((x, y) => x - y);
+  const at = (q) => {
+    const i = q * (paces.length - 1);
+    const lo = Math.floor(i);
+    return round2(paces[lo] + (paces[Math.ceil(i)] - paces[lo]) * (i - lo));
+  };
+  return { low: at(0.2), mid: at(0.5), high: at(0.8), samples: paces.length };
+}
+
 const LOAN = /mortgage|loan|heloc/i;
 
 /** What's owed on loans (mortgage and the like) on each snapshot, as a positive number. */

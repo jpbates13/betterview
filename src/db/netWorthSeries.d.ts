@@ -62,3 +62,4 @@ export function loanSchedule(options: { originDate: string; amount: number; rate
 export function outsideKey(name: string): string;
 export function withOutsideCategories<T>(history: T[], overrides: Record<string, string> | null | undefined): T[];
 export function unifyAccounts<T extends { accounts?: NetWorthAccount[] }>(history: T[]): T[];
+export function paceRange(history: ReadonlyArray<{ date: string; netWorth: number }>, options?: { months?: number; minSamples?: number }): { low: number; mid: number; high: number; samples: number } | null;
