@@ -95,7 +95,7 @@ describe('the match and payroll saving', () => {
     // (250 + 50 + match 2,000 × 8% = 160) × 26 / 12
     expect(month).toMatchObject({ asOf: '2026-06-19', retirement: 541.67, hsa: 108.33, match: 346.67, total: 996.67 });
     expect(payrollByYear([p], rules)).toEqual([
-      { year: 2026, asOf: '2026-06-19', complete: false, gross: 26000, retirement: 3350, hsa: 650, match: 2080, total: 6080 },
+      { pending: 0, pendingMonth: '2026-06', year: 2026, asOf: '2026-06-19', complete: false, gross: 26000, retirement: 3350, hsa: 650, match: 2080, total: 6080 },
     ]);
     expect(payrollPerMonth([], rules)).toBeNull();
   });
@@ -111,6 +111,16 @@ describe('the match and payroll saving', () => {
     ]);
     expect(missing).toBe(1);
     expect(paycheckBreakdown([p], rules, { by: 'year' }).rows[0]).toMatchObject({ key: '2026', pay: 1999 });
+  });
+
+  it('counts a guaranteed share paid the next January in that January', () => {
+    const p = parsePayslip(text);
+    const january = [rules[0], { ...rules[1], paid: 'january' }];
+    // 250 + 50 + 100 matched in June; the 3% (60) lands in January 2027.
+    expect(payrollByMonth([p], january)).toEqual({ '2026-06': 400, '2027-01': 60 });
+    const [year] = payrollByYear([p], january, '2026-12-07');
+    expect(year).toMatchObject({ match: 2080, pending: 780, pendingMonth: '2027-01' });
+    expect(payrollByYear([p], january, '2027-02-01')[0].pending).toBe(0);
   });
 
   it('adds up each calendar month by pay date', () => {
@@ -140,7 +150,9 @@ describe('saved payslips and match rules', () => {
     expect((await getPayslips(db)).map((s) => s.id)).toEqual(['2026-06-19']);
 
     await setMatchRules(db, [{ from: '2026-01-01', rate: '100', upTo: '5%', guaranteed: '3' }]);
-    expect(await getMatchRules(db)).toEqual([{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3 }]);
+    expect(await getMatchRules(db)).toEqual([{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3, paid: 'paycheck' }]);
+    await setMatchRules(db, [{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3, paid: 'january' }]);
+    expect((await getMatchRules(db))[0].paid).toBe('january');
     await expect(setMatchRules(db, [{ from: '', rate: 1, upTo: 1, guaranteed: 0 }])).rejects.toThrow(/date it started/);
   });
 });

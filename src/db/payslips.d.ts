@@ -22,7 +22,7 @@ export interface ParsedPayslip extends Payslip {
   balanced: boolean | null;
   items: { label: string; kind: 'retirement' | 'hsa'; current: number; ytd: number; employer: boolean }[];
 }
-export interface MatchRule { from: string; rate: number; upTo: number; guaranteed: number }
+export interface MatchRule { from: string; rate: number; upTo: number; guaranteed: number; paid?: 'paycheck' | 'january' }
 
 export function parsePayslip(text: string): ParsedPayslip | null;
 export function parsePayslips(text: string): { payslips: ParsedPayslip[]; unread: number };
@@ -32,10 +32,12 @@ export function savePayslips(db: DbApi, payslips: Array<Omit<Payslip, 'id'> & { 
 export function savePayslip(db: DbApi, payslip: Omit<Payslip, 'id'> & { id?: string }): Promise<void>;
 export function deletePayslip(db: DbApi, id: string): Promise<void>;
 export function getMatchRules(db: DbApi): Promise<MatchRule[]>;
-export function setMatchRules(db: DbApi, rules: Array<{ from: string; rate: number | string; upTo: number | string; guaranteed: number | string }>): Promise<void>;
+export function setMatchRules(db: DbApi, rules: Array<{ from: string; rate: number | string; upTo: number | string; guaranteed: number | string; paid?: string }>): Promise<void>;
+export function matchParts(rules: MatchRule[], date: string, pay: number, contributed: number): { matched: number; guaranteed: number; guaranteedMonth: string };
 export function matchOn(rules: MatchRule[], date: string, pay: number, contributed: number): number;
 export function payrollPerMonth(payslips: Payslip[], rules: MatchRule[]): { asOf: string; retirement: number; hsa: number; match: number; total: number } | null;
-export function payrollByYear(payslips: Payslip[], rules: MatchRule[]): Array<{
+export function payrollByYear(payslips: Payslip[], rules: MatchRule[], today?: string): Array<{
+  pending: number; pendingMonth: string;
   year: number; asOf: string; complete: boolean; gross: number; retirement: number; hsa: number; match: number; total: number;
 }>;
 export function payrollByMonth(payslips: Payslip[], rules: MatchRule[]): Record<string, number>;
