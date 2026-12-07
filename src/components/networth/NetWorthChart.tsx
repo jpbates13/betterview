@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   Area, Brush, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { categorySeries, rangeStart } from '../../db/netWorthSeries.js';
+import { categorySeries, rangeStart, viewTotals } from '../../db/netWorthSeries.js';
 import { Empty } from '../planning/ui';
 import { money, moneyWhole } from '../planning/shared';
 import type { NetWorthWithOutside } from '../../types';
@@ -21,7 +21,13 @@ const RANGES = [
   { key: 'all', label: 'All' },
 ] as const;
 type RangeKey = (typeof RANGES)[number]['key'];
-type View = 'total' | 'bands';
+type View = 'total' | 'liquid' | 'equity' | 'bands';
+const VIEWS: { key: View; label: string; title: string }[] = [
+  { key: 'total', label: 'Total', title: 'Net worth' },
+  { key: 'liquid', label: 'Liquid', title: 'Liquid net worth' },
+  { key: 'equity', label: 'Home equity', title: 'Home equity' },
+  { key: 'bands', label: 'By category', title: 'Net worth' },
+];
 
 const toTime = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 const isoOf = (time: number) => new Date(time).toISOString().slice(0, 10);
@@ -131,15 +137,23 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
   const latest = history[history.length - 1];
   const start = latest ? rangeStart(latest.date, range) : null;
 
+  // Liquid and home equity come from each snapshot's accounts, so they skip hand-entered totals.
+  const series = useMemo(() => {
+    if (view !== 'liquid' && view !== 'equity') return history;
+    return history
+      .filter((p) => p.source === 'fidelity' && p.accounts.length > 0)
+      .map((p) => ({ ...p, netWorth: viewTotals(p)[view === 'liquid' ? 'liquid' : 'equity'], outside: 0 }));
+  }, [history, view]);
+
   const rows: Row[] = useMemo(() => {
-    const inRange = start ? history.filter((p) => p.date >= start) : history;
+    const inRange = start ? series.filter((p) => p.date >= start) : series;
     // Carry the point just before the range so its first figure has a "since before" change.
-    const firstIndex = history.indexOf(inRange[0]);
+    const firstIndex = series.indexOf(inRange[0]);
     return inRange.map((p, i) => {
-      const prev = i > 0 ? inRange[i - 1] : history[firstIndex - 1];
+      const prev = i > 0 ? inRange[i - 1] : series[firstIndex - 1];
       return { ...p, time: toTime(p.date), previous: prev ? prev.netWorth : null };
     });
-  }, [history, start]);
+  }, [series, start]);
 
   const bandData = useMemo(() => {
     const { bands, rows: all } = categorySeries(history);
@@ -147,7 +161,7 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
     return { bands, rows: inRange.map((r): BandRow => ({ ...r, time: toTime(r.date) })) };
   }, [history, start]);
 
-  const data = view === 'total' ? rows : bandData.rows;
+  const data = view === 'bands' ? bandData.rows : rows;
   const axis = useMemo(
     () => (data.length > 1 ? timeTicks(data[0].time, data[data.length - 1].time) : null),
     [data],
@@ -182,7 +196,7 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
       tickLine={false}
       axisLine={false}
       width={56}
-      domain={view === 'total' ? ['auto', 'auto'] : [(min: number) => Math.min(0, min), 'auto']}
+      domain={view !== 'bands' ? ['auto', 'auto'] : [(min: number) => Math.min(0, min), 'auto']}
     />
   );
   const brush = data.length > 20 && (
@@ -204,7 +218,7 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
     <div className="mb-4">
       <div className="flex flex-wrap items-end justify-between gap-2 mb-2">
         <div className="min-w-0" aria-live="polite">
-          <p className="text-xs text-gray-500">{hovered ? dateLabel(hovered.date) : `Latest, ${dateLabel(latest.date)}`}</p>
+          <p className="text-xs text-gray-500">{VIEWS.find((v) => v.key === view)?.title} · {hovered ? dateLabel(hovered.date) : `latest, ${dateLabel(rows[rows.length - 1]?.date ?? latest.date)}`}</p>
           <p className="tabular-nums text-lg font-semibold text-gray-900">{shown ? money(shown.netWorth) : '—'}</p>
           {base && shown && shown !== base && (
             <p className={`tabular-nums text-xs font-medium ${change >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
@@ -215,7 +229,7 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
         <div className="flex flex-wrap items-center gap-2">
           {hasBands && (
             <div className="flex rounded-lg border border-gray-200 p-0.5" role="group" aria-label="Chart view">
-              {([['total', 'Total'], ['bands', 'By category']] as const).map(([key, label]) => (
+              {VIEWS.map(({ key, label }) => (
                 <button
                   key={key}
                   type="button"
@@ -261,7 +275,7 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
       <div className="h-64 sm:h-80 -ml-2">
         {data.length < 2 ? (
           <Empty>{view === 'bands' ? 'Fewer than two Fidelity snapshots in this range. Pick a longer range.' : 'Only one figure in this range. Pick a longer range.'}</Empty>
-        ) : view === 'total' ? (
+        ) : view !== 'bands' ? (
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={rows}
@@ -336,8 +350,10 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
       </div>
 
       <p className="mt-1 text-xs text-gray-500">
-        {view === 'total'
+        {view !== 'bands'
           ? [
+            view === 'liquid' && 'Liquid: cash, taxable investments and accounts outside Fidelity that aren\'t retirement, less credit cards. No retirement accounts, home or mortgage.',
+            view === 'equity' && 'Home equity: real estate less loans.',
             high && `High in this range: ${moneyWhole(high.netWorth)} on ${dateLabel(high.date)}.`,
             manualCount > 0 && rows.length <= 150 && 'Rings mark figures entered by hand.',
             data.length > 20 && 'Drag the handles under the chart to zoom.',

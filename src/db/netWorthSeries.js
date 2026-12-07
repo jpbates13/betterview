@@ -114,3 +114,119 @@ export function rangeStart(end, key) {
   d.setUTCMonth(d.getUTCMonth() - months);
   return d.toISOString().slice(0, 10);
 }
+
+// ── Other ways to count net worth ────────────────────────────────────────────
+
+// Accounts you can't spend without penalty: retirement plans, IRAs, HSAs, pensions.
+const RETIREMENT = /\b(401\s?\(?k\)?|403\s?\(?b\)?|457|IRA|Roth|SEP|SIMPLE|HSA|pension|retirement|defined (?:contribution|benefit)s?)\b/i;
+export const isRetirementAccount = (a) => RETIREMENT.test(`${a.name} ${a.type}`);
+
+/**
+ * A snapshot counted three more ways: liquid (cash, taxable investments and other non-home
+ * assets less cards and other short debts; no retirement accounts, home or mortgage),
+ * home equity (real estate less loans) and investments (everything invested, retirement too).
+ */
+export function viewTotals(point) {
+  let liquid = 0;
+  let equity = 0;
+  let invested = 0;
+  for (const a of point.accounts ?? []) {
+    if (a.balance === null) continue;
+    const band = bandOf(a.group, a.category);
+    if (band === 'Real estate' || band === 'Loans') {
+      equity += a.balance;
+      continue;
+    }
+    if (band === 'Investments') invested += a.balance;
+    if (!isRetirementAccount(a)) liquid += a.balance;
+  }
+  for (const [name, value] of Object.entries(point.outsideByAccount ?? {})) {
+    if (!RETIREMENT.test(name)) liquid += value;
+  }
+  return { liquid: round2(liquid), equity: round2(equity), invested: round2(invested) };
+}
+
+// ── Month by month ───────────────────────────────────────────────────────────
+
+const dayNumber = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+const monthEnd = (month) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+const nextMonth = (month) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+};
+
+/** Net worth on a date, straight-line between the recorded points around it; null outside them. */
+export function valueOn(history, date) {
+  if (history.length === 0 || date < history[0].date || date > history[history.length - 1].date) return null;
+  const next = history.findIndex((p) => p.date >= date);
+  const after = history[next];
+  if (after.date === date || next === 0) return after.netWorth;
+  const before = history[next - 1];
+  const share = (dayNumber(date) - dayNumber(before.date)) / (dayNumber(after.date) - dayNumber(before.date));
+  return round2(before.netWorth + (after.netWorth - before.netWorth) * share);
+}
+
+/**
+ * Each month the history covers from end to end: net worth at its last day and the change
+ * from the month before. With `savedByMonth` (income less spending, from transactions) the
+ * change splits into what you saved and the rest (markets, home value, payroll retirement
+ * contributions and debt principal, which don't show up as saving).
+ */
+export function monthlyChanges(history, savedByMonth = {}) {
+  if (history.length < 2) return [];
+  const months = [];
+  let month = history[0].date.slice(0, 7);
+  let previous = valueOn(history, monthEnd(month));
+  for (month = nextMonth(month); monthEnd(month) <= history[history.length - 1].date; month = nextMonth(month)) {
+    const end = valueOn(history, monthEnd(month));
+    if (previous !== null && end !== null) {
+      const change = round2(end - previous);
+      const saved = savedByMonth[month];
+      months.push({
+        month,
+        end,
+        change,
+        saved: saved === undefined ? null : round2(saved),
+        growth: saved === undefined ? null : round2(change - saved),
+      });
+    }
+    previous = end;
+  }
+  return months;
+}
+
+/** One row per calendar year: where it ended, the change, and its best and worst months. */
+export function yearSummaries(history, savedByMonth = {}) {
+  const months = monthlyChanges(history, savedByMonth);
+  const years = new Map();
+  for (const m of months) {
+    const year = Number(m.month.slice(0, 4));
+    const row = years.get(year) ?? { year, months: [] };
+    row.months.push(m);
+    years.set(year, row);
+  }
+  return [...years.values()].map(({ year, months: list }) => {
+    const change = round2(list.reduce((s, m) => s + m.change, 0));
+    const end = list[list.length - 1].end;
+    const start = round2(end - change);
+    const withSaved = list.filter((m) => m.saved !== null);
+    const saved = withSaved.length ? round2(withSaved.reduce((s, m) => s + m.saved, 0)) : null;
+    const best = list.reduce((a, b) => (b.change > a.change ? b : a));
+    const worst = list.reduce((a, b) => (b.change < a.change ? b : a));
+    return {
+      year,
+      start,
+      end,
+      change,
+      changePct: start !== 0 ? change / Math.abs(start) : null,
+      saved,
+      growth: saved === null ? null : round2(withSaved.reduce((s, m) => s + m.growth, 0)),
+      monthsCovered: list.length,
+      best,
+      worst,
+    };
+  }).sort((a, b) => b.year - a.year);
+}

@@ -25,6 +25,7 @@ import AccountBreakdown from './AccountBreakdown';
 import NetWorthExportMenu from './NetWorthExportMenu';
 import NetWorthChart from './NetWorthChart';
 import ChangeBreakdown from './ChangeBreakdown';
+import SavingsGrowthSection from './SavingsGrowthSection';
 
 type Panel = 'fidelity' | 'history' | 'figure' | null;
 
@@ -397,6 +398,8 @@ export default function NetWorthHistorySection() {
           <ChangeBreakdown history={history} />
         </Section>
       )}
+
+      <SavingsGrowthSection history={history} />
 
       {latestSnapshot && (
         <Section

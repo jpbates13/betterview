@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { accountSeries, bandTotals, categorySeries, changeBetween, rangeStart } from '../src/db/netWorthSeries.js';
+import {
+  accountSeries, bandTotals, categorySeries, changeBetween, monthlyChanges, rangeStart, valueOn, viewTotals, yearSummaries,
+} from '../src/db/netWorthSeries.js';
 
 const acct = (category, name, balance, group = 'asset') => ({ group, category, name, balance, type: '', mask: '', updated: '', institution: 'Bank' });
 
@@ -84,5 +86,50 @@ describe('net worth series', () => {
     expect(rangeStart('2026-12-07', 'ytd')).toBe('2026-01-01');
     expect(rangeStart('2026-12-07', '5y')).toBe('2021-12-07');
     expect(rangeStart('2026-12-07', 'all')).toBeNull();
+  });
+});
+
+describe('net worth views and months', () => {
+  it('counts liquid net worth, home equity and investments', () => {
+    const point = {
+      accounts: [
+        acct('Cash equivalents', 'Checking', 1000),
+        acct('Investments', 'Brokerage 1', 5000),
+        { ...acct('Investments', 'ROTH IRA', 7000), type: 'Brokerage' },
+        { ...acct('Investments', 'Acme 401(K) Plan', 9000), type: 'Defined contributions' },
+        acct('Real estate', 'Home', 100000),
+        acct('Credit cards', 'Card 1', -200, 'liability'),
+        acct('Loans', 'Mortgage', -80000, 'liability'),
+      ],
+      outsideByAccount: { 'Example HSA': 3000, 'Savings bond': 400 },
+    };
+    expect(viewTotals(point)).toEqual({ liquid: 6200, equity: 20000, invested: 21000 });
+  });
+
+  it('reads net worth on any date between recorded points', () => {
+    const history = [{ date: '2026-01-01', netWorth: 100 }, { date: '2026-01-11', netWorth: 200 }];
+    expect(valueOn(history, '2026-01-06')).toBe(150);
+    expect(valueOn(history, '2026-01-11')).toBe(200);
+    expect(valueOn(history, '2025-12-31')).toBeNull();
+  });
+
+  it('splits each month into savings and everything else, and sums years', () => {
+    const history = [
+      { date: '2025-11-30', netWorth: 1000 },
+      { date: '2025-12-31', netWorth: 1500 },
+      { date: '2026-01-31', netWorth: 1400 },
+      { date: '2026-02-28', netWorth: 2000 },
+    ];
+    const months = monthlyChanges(history, { '2025-12': 300, '2026-01': 200 });
+    expect(months).toEqual([
+      { month: '2025-12', end: 1500, change: 500, saved: 300, growth: 200 },
+      { month: '2026-01', end: 1400, change: -100, saved: 200, growth: -300 },
+      { month: '2026-02', end: 2000, change: 600, saved: null, growth: null },
+    ]);
+    const [y2026, y2025] = yearSummaries(history, { '2025-12': 300, '2026-01': 200 });
+    expect(y2026).toMatchObject({ year: 2026, start: 1500, end: 2000, change: 500, saved: 200, growth: -300, monthsCovered: 2 });
+    expect(y2026.best.month).toBe('2026-02');
+    expect(y2026.worst.month).toBe('2026-01');
+    expect(y2025).toMatchObject({ year: 2025, start: 1000, end: 1500, change: 500, changePct: 0.5 });
   });
 });
