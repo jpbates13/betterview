@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle, ClipboardPaste, FileText, UploadCloud, X } from 'lucide-react';
 import CsvMappingModal from '../components/transactions/CsvMappingModal';
+import ExportSection from '../components/data/ExportSection';
 import { Empty, ErrorNote, PageHeader, Section } from '../components/planning/ui';
 import {
   errorMessage, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass, todayIso, useDbData, useMutation,
@@ -135,7 +136,7 @@ export default function Import() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-4 min-w-0">
-      <PageHeader title="Import" description="Drop or paste anything you export: transaction CSVs, payslips, Fidelity's Net worth page, or dated balances." />
+      <PageHeader title="Import & export" description="Drop or paste anything you export: transaction CSVs, payslips, Fidelity's Net worth page, or dated balances. Or export a period as Excel or PDF below." />
 
       <Section title="Add" description="Each file or paste is recognized on its own; check it below, then import.">
         <label
@@ -233,6 +234,8 @@ export default function Import() {
           }}
         />
       )}
+
+      <ExportSection />
     </div>
   );
 }

@@ -16,7 +16,7 @@ const navItems = [
   { name: 'Analytics', short: 'Analytics', path: '/analytics', icon: PieChart },
   { name: 'Planning', short: 'Planning', path: '/planning', icon: CalendarRange },
   { name: 'Net worth', short: 'Net worth', path: '/net-worth', icon: Landmark },
-  { name: 'Import', short: 'Import', path: '/import', icon: Upload },
+  { name: 'Import & export', short: 'Import', path: '/import', icon: Upload },
   { name: 'Data & backups', short: 'Data', path: '/data', icon: Database },
 ];
 
