@@ -7,8 +7,8 @@ import {
 import type { MatchRule, Payslip } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Section } from '../planning/ui';
 import {
-  dangerIconButtonClass, errorMessage, iconButtonClass, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass,
-  useDbData, useMutation,
+  dangerIconButtonClass, errorMessage, iconButtonClass, inputClass, money, moneyWhole, monthLabel, primaryButtonClass,
+  secondaryButtonClass, useDbData, useMutation,
 } from '../planning/shared';
 import type { DbApi } from '../../types';
 
@@ -16,7 +16,7 @@ const dateLabel = (iso: string) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
-type RuleDraft = { from: string; rate: string; upTo: string; guaranteed: string };
+type RuleDraft = { from: string; rate: string; upTo: string; guaranteed: string; paid: 'paycheck' | 'january' };
 
 /**
  * Saving that happens before pay reaches the bank: retirement and HSA deductions from
@@ -71,8 +71,8 @@ export default function PayrollSection() {
     if (ruleDraft && await run((db) => setMatchRules(db, ruleDraft), 'Could not save the match.')) setRuleDraft(null);
   };
   const editRules = () => setRuleDraft(rules.length
-    ? rules.map((r) => ({ from: r.from, rate: String(r.rate), upTo: String(r.upTo), guaranteed: String(r.guaranteed) }))
-    : [{ from: '', rate: '', upTo: '', guaranteed: '' }]);
+    ? rules.map((r) => ({ from: r.from, rate: String(r.rate), upTo: String(r.upTo), guaranteed: String(r.guaranteed), paid: r.paid ?? 'paycheck' }))
+    : [{ from: '', rate: '', upTo: '', guaranteed: '', paid: 'paycheck' }]);
   const setRule = (i: number, change: Partial<RuleDraft>) => setRuleDraft((d) => d && d.map((r, j) => (j === i ? { ...r, ...change } : r)));
 
   return (
@@ -198,7 +198,10 @@ export default function PayrollSection() {
                     <td className="px-1 py-1.5 text-gray-700">{moneyWhole(y.gross)}</td>
                     <td className="px-1 py-1.5 text-gray-700">{moneyWhole(y.retirement)}</td>
                     <td className="px-1 py-1.5 text-gray-700">{moneyWhole(y.hsa)}</td>
-                    <td className="px-1 py-1.5 text-gray-700">{rules.length ? moneyWhole(y.match) : '—'}</td>
+                    <td className="px-1 py-1.5 text-gray-700">
+                      {rules.length ? moneyWhole(y.match) : '—'}
+                      {y.pending > 0 && <span className="block text-xs text-gray-500">{moneyWhole(y.pending)} due {monthLabel(y.pendingMonth)}</span>}
+                    </td>
                     <td className="px-1 py-1.5 font-medium text-gray-900">{moneyWhole(y.total)}</td>
                   </tr>
                 ))}
@@ -219,7 +222,7 @@ export default function PayrollSection() {
             {rules.map((r) => (
               <li key={r.from}>
                 From {dateLabel(r.from)}: {r.rate}% of what you put in, on up to {r.upTo}% of pay
-                {r.guaranteed ? `, plus ${r.guaranteed}% of pay regardless` : ''}.
+                {r.guaranteed ? `, plus ${r.guaranteed}% of pay regardless${r.paid === 'january' ? ', paid the next January' : ''}` : ''}.
               </li>
             ))}
           </ul>
@@ -240,19 +243,25 @@ export default function PayrollSection() {
               <label className="space-y-1 w-28"><span className="block text-xs text-gray-600">Plus (% of pay)</span>
                 <input className={inputClass} inputMode="decimal" value={r.guaranteed} placeholder="0" onChange={(e) => setRule(i, { guaranteed: e.target.value })} />
               </label>
+              <label className="space-y-1 w-44"><span className="block text-xs text-gray-600">Paid</span>
+                <select className={inputClass} value={r.paid} onChange={(e) => setRule(i, { paid: e.target.value === 'january' ? 'january' : 'paycheck' })}>
+                  <option value="paycheck">With each paycheck</option>
+                  <option value="january">The next January</option>
+                </select>
+              </label>
               <button type="button" className={dangerIconButtonClass} aria-label="Remove this match" onClick={() => setRuleDraft((d) => d && d.filter((_, j) => j !== i))}>
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
           ))}
           <div className="flex flex-wrap gap-2 pt-1">
-            <button type="button" className={secondaryButtonClass} onClick={() => setRuleDraft((d) => [...(d ?? []), { from: '', rate: '', upTo: '', guaranteed: '' }])}>
+            <button type="button" className={secondaryButtonClass} onClick={() => setRuleDraft((d) => [...(d ?? []), { from: '', rate: '', upTo: '', guaranteed: '', paid: 'paycheck' }])}>
               <Plus className="h-4 w-4" aria-hidden="true" /> A change in the match
             </button>
             <button type="button" className={primaryButtonClass} onClick={saveRules}>Save</button>
             <button type="button" className={secondaryButtonClass} onClick={() => setRuleDraft(null)}>Cancel</button>
           </div>
-          <p className="text-xs text-gray-500">The match is worked out on gross pay, so bonuses and reimbursements count toward it. A guaranteed share paid once a year is spread over the year.</p>
+          <p className="text-xs text-gray-500">The match is worked out on gross pay, so bonuses and reimbursements count toward it. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
         </div>
       )}
 

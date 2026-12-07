@@ -232,6 +232,8 @@ export async function deletePayslip(db, id) {
 /**
  * The employer's match over time: [{ from, rate, upTo, guaranteed }] in percent. It pays
  * `rate`% of what you put in, on up to `upTo`% of pay, plus `guaranteed`% of pay regardless.
+ * `paid` says when the guaranteed share lands: with each paycheck, or as one deposit the
+ * next January.
  */
 export async function getMatchRules(db) {
   const rules = await readJson(db, MATCH_KEY, []);
@@ -241,7 +243,10 @@ export async function getMatchRules(db) {
 export async function setMatchRules(db, rules) {
   const clean = (rules ?? []).map((r) => {
     const num = (v) => (String(v ?? '').trim() === '' ? 0 : Number(String(v).replace(/[%\s]/g, '')));
-    const rule = { from: String(r.from || '').trim(), rate: num(r.rate), upTo: num(r.upTo), guaranteed: num(r.guaranteed) };
+    const rule = {
+      from: String(r.from || '').trim(), rate: num(r.rate), upTo: num(r.upTo), guaranteed: num(r.guaranteed),
+      paid: r.paid === 'january' ? 'january' : 'paycheck',
+    };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(rule.from)) throw new Error('Each match needs the date it started.');
     if (![rule.rate, rule.upTo, rule.guaranteed].every((v) => Number.isFinite(v) && v >= 0 && v <= 200)) {
       throw new Error('Enter the match as percents, like 50 and 8.');
@@ -254,12 +259,25 @@ export async function setMatchRules(db, rules) {
 // ── What payroll adds ───────────────────────────────────────────────────────────
 const ruleOn = (rules, date) => [...rules].reverse().find((r) => r.from <= date) ?? null;
 
+/**
+ * The employer's match on an amount of pay, split into the part matching what you put in
+ * and the guaranteed part, with the month the guaranteed part is deposited.
+ */
+export function matchParts(rules, date, pay, contributed) {
+  const rule = ruleOn(rules, date);
+  if (!rule || !(pay > 0)) return { matched: 0, guaranteed: 0, guaranteedMonth: date.slice(0, 7) };
+  const yourShare = Math.min(contributed / pay, rule.upTo / 100);
+  return {
+    matched: round2(pay * yourShare * (rule.rate / 100)),
+    guaranteed: round2(pay * (rule.guaranteed / 100)),
+    guaranteedMonth: rule.paid === 'january' ? `${Number(date.slice(0, 4)) + 1}-01` : date.slice(0, 7),
+  };
+}
+
 /** The employer's match on an amount of pay and what you put in from it. */
 export function matchOn(rules, date, pay, contributed) {
-  const rule = ruleOn(rules, date);
-  if (!rule || !(pay > 0)) return 0;
-  const yourShare = Math.min(contributed / pay, rule.upTo / 100);
-  return round2(pay * yourShare * (rule.rate / 100) + pay * (rule.guaranteed / 100));
+  const { matched, guaranteed } = matchParts(rules, date, pay, contributed);
+  return round2(matched + guaranteed);
 }
 
 /**
@@ -285,12 +303,16 @@ export function payrollPerMonth(payslips, rules) {
  * Each year's totals from the latest payslip saved for it (its year-to-date column), with
  * the match worked out on them. `complete` when that payslip is from late December.
  */
-export function payrollByYear(payslips, rules) {
+export function payrollByYear(payslips, rules, today = new Date().toISOString().slice(0, 10)) {
   const byYear = new Map();
   for (const p of payslips) byYear.set(p.payDate.slice(0, 4), p);
   return [...byYear.entries()].map(([year, p]) => {
-    const match = matchOn(rules, p.payDate, p.gross.ytd, p.retirement.ytd);
+    const parts = matchParts(rules, p.payDate, p.gross.ytd, p.retirement.ytd);
+    const match = round2(parts.matched + parts.guaranteed);
     return {
+      // A guaranteed share paid the next January that hasn't arrived yet.
+      pending: parts.guaranteedMonth > today.slice(0, 7) ? parts.guaranteed : 0,
+      pendingMonth: parts.guaranteedMonth,
       year: Number(year),
       asOf: p.payDate,
       complete: p.payDate >= `${year}-12-15`,
@@ -303,13 +325,19 @@ export function payrollByYear(payslips, rules) {
   });
 }
 
-/** What payroll saved in each calendar month (retirement, HSA and match), by pay date. */
+/**
+ * What payroll saved in each calendar month (retirement, HSA and match), by pay date. A
+ * guaranteed share paid the next January is counted in that January.
+ */
 export function payrollByMonth(payslips, rules) {
   const months = {};
+  const add = (month, amount) => {
+    months[month] = round2((months[month] ?? 0) + amount);
+  };
   for (const p of payslips) {
-    const month = p.payDate.slice(0, 7);
-    const match = matchOn(rules, p.payDate, p.gross.current, p.retirement.current);
-    months[month] = round2((months[month] ?? 0) + p.retirement.current + p.hsa.current + match);
+    const parts = matchParts(rules, p.payDate, p.gross.current, p.retirement.current);
+    add(p.payDate.slice(0, 7), p.retirement.current + p.hsa.current + parts.matched);
+    if (parts.guaranteed) add(parts.guaranteedMonth, parts.guaranteed);
   }
   return months;
 }
