@@ -378,6 +378,34 @@ export function loanSchedule({ originDate, amount, ratePct, asOf, balance, termM
   };
 }
 
+// ── Account identity ─────────────────────────────────────────────────────────
+/**
+ * Older parsers sometimes missed an account's last digits and left them in its type
+ * ("Brokerage - 123410 mins ago"), so the same account had two keys. Where every other
+ * snapshot agrees on one set of digits for that name and institution, use them (and that
+ * type) on the snapshots that lack them. Stored snapshots are left as they are.
+ */
+export function unifyAccounts(history) {
+  const known = new Map();
+  for (const p of history) {
+    for (const a of p.accounts ?? []) {
+      if (!a.mask) continue;
+      const id = `${a.name}|${a.institution}`;
+      const seen = known.get(id) ?? new Map();
+      seen.set(a.mask, a.type);
+      known.set(id, seen);
+    }
+  }
+  const fill = (a) => {
+    if (a.mask) return a;
+    const seen = known.get(`${a.name}|${a.institution}`);
+    if (!seen || seen.size !== 1) return a;
+    const [[mask, type]] = seen;
+    return { ...a, mask, type };
+  };
+  return history.map((p) => (p.accounts?.some((a) => !a.mask) ? { ...p, accounts: p.accounts.map(fill) } : p));
+}
+
 // ── Category overrides ─────────────────────────────────────────────────────────
 /** The categories an account can be moved to, by group. */
 export const CATEGORY_CHOICES = {
