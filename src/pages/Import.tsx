@@ -9,7 +9,7 @@ import {
 import { CsvMappingRequiredError, importCsvToDatabase, saveCsvProfile } from '../csvImporter.js';
 import { detectImport } from '../db/importDetect.js';
 import type { DetectedImport } from '../db/importDetect.js';
-import { getNetWorthHistory, getOutsideAccounts, importAccountBalances, importNetWorthPoints, saveNetWorthSnapshot } from '../db/netWorth.js';
+import { doubleCountedAccounts, getNetWorthHistory, getOutsideAccounts, importAccountBalances, importNetWorthPoints, saveNetWorthSnapshot } from '../db/netWorth.js';
 import { checkPayslips, getPayslips, savePayslips } from '../db/payslips.js';
 import type { CsvProfile, DbApi } from '../types';
 
@@ -58,9 +58,9 @@ export default function Import() {
 
   const load = useCallback(async (db: DbApi) => {
     const [outside, payslips, history] = await Promise.all([getOutsideAccounts(db), getPayslips(db), getNetWorthHistory(db)]);
-    return { accounts: outside.map((a) => a.account), payslips, dates: new Set(history.map((p) => p.date)) };
+    return { accounts: outside.map((a) => a.account), included: outside.filter((a) => a.include).map((a) => a.account), payslips, dates: new Set(history.map((p) => p.date)) };
   }, []);
-  const { data: saved } = useDbData(load, { accounts: [] as string[], payslips: [] as Awaited<ReturnType<typeof getPayslips>>, dates: new Set<string>() });
+  const { data: saved } = useDbData(load, { accounts: [] as string[], included: [] as string[], payslips: [] as Awaited<ReturnType<typeof getPayslips>>, dates: new Set<string>() });
 
   const add = useCallback((name: string, text: string, file: File | null) => {
     const detected = detectImport(text, { name, today });
@@ -237,7 +237,7 @@ export default function Import() {
   );
 }
 
-type Saved = { accounts: string[]; payslips: Awaited<ReturnType<typeof getPayslips>>; dates: Set<string> };
+type Saved = { accounts: string[]; included: string[]; payslips: Awaited<ReturnType<typeof getPayslips>>; dates: Set<string> };
 
 /** What an item holds and what importing it will do. */
 function Preview({ item, saved, onChange }: { item: Item; saved: Saved; onChange: (change: Partial<Item>) => void }) {
@@ -291,6 +291,9 @@ function Preview({ item, saved, onChange }: { item: Item; saved: Saved; onChange
           <p className="pb-2">Net worth <span className="font-semibold text-gray-900">{money(d.parsed.netWorth)}</span> across {d.parsed.accounts.length} accounts.</p>
         </div>
         {d.parsed.warnings.map((w) => <p key={w} className="text-amber-800">{w}</p>)}
+        {doubleCountedAccounts(d.parsed.accounts, saved.included).map((name) => (
+          <p key={name} className="text-amber-800">{name} is also under "Accounts outside Fidelity" and now has a balance here, so it would count twice. Turn off "Add to net worth" for it under Net worth → Accounts.</p>
+        ))}
         {d.parsed.mismatched && d.parsed.accounts.length > 0 && <p>The accounts don't match the page's totals, so the paste may be cut off.</p>}
         {saved.dates.has(date) && <p className="text-gray-600">Replaces what's already saved for {dateLabel(date)}.</p>}
       </>

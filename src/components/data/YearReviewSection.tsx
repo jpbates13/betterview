@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { CalendarRange, Download } from 'lucide-react';
-import { getTagSummary, getYearSummary, transactionsToCsv } from '../../db/features.js';
+import { getTagSummary, getYearSummary } from '../../db/features.js';
+import { transactionsToCsv } from '../../transactionsCsv.js';
 import { getTransactions } from '../../dbQueries.js';
 import { Empty, ErrorNote, Kpi, Loading, Section } from '../planning/ui';
 import { downloadFile, errorMessage, inputClass, money, moneyWhole, percent, primaryButtonClass, todayIso, useDbData } from '../planning/shared';

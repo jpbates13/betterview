@@ -47,7 +47,7 @@ export function matchDeposits(payslips: Payslip[], deposits: { id: number; date:
 };
 export function getDeposits(db: DbApi, range: { start: string; end: string }): Promise<{ id: number; date: string; amount: number }[]>;
 export interface PaycheckRow {
-  key: string; paychecks: number; pay: number; taxes: number; retirement: number; hsa: number; other: number; net: number; match: number;
+  key: string; paychecks: number; pay: number; taxes: number; retirement: number; hsa: number; other: number; net: number; match: number; matchLater: number;
 }
 export function paycheckBreakdown(payslips: Payslip[], rules: MatchRule[], options?: { by?: 'month' | 'year' }): { rows: PaycheckRow[]; missing: number };
 export function getFirstTransactionDate(db: DbApi): Promise<string | null>;

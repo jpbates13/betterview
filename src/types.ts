@@ -328,11 +328,6 @@ export interface AccountBalance {
   balance: number;
 }
 
-export interface NetWorthPoint {
-  date: string;
-  netWorth: number;
-  byAccount: Record<string, number>;
-}
 
 export interface NetWorthCategory {
   group: 'asset' | 'liability';

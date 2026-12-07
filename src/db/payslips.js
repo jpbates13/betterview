@@ -354,7 +354,8 @@ export function payrollByMonth(payslips, rules) {
 /**
  * Where the pay went, by month (`by: 'month'`) or year: pay (gross less imputed income),
  * taxes, retirement, HSA, other deductions (benefits and the rest) and net pay, plus the
- * match. Payslips saved before taxes were kept are left out and counted in `missing`.
+ * match (and `matchLater`, its guaranteed share that lands the next January). Payslips
+ * saved before taxes were kept are left out and counted in `missing`.
  */
 export function paycheckBreakdown(payslips, rules, { by = 'month' } = {}) {
   const rows = new Map();
@@ -365,7 +366,7 @@ export function paycheckBreakdown(payslips, rules, { by = 'month' } = {}) {
       continue;
     }
     const key = by === 'year' ? p.payDate.slice(0, 4) : p.payDate.slice(0, 7);
-    const row = rows.get(key) ?? { key, paychecks: 0, pay: 0, taxes: 0, retirement: 0, hsa: 0, other: 0, net: 0, match: 0 };
+    const row = rows.get(key) ?? { key, paychecks: 0, pay: 0, taxes: 0, retirement: 0, hsa: 0, other: 0, net: 0, match: 0, matchLater: 0 };
     const pay = p.gross.current - (p.imputed ?? 0);
     row.paychecks += 1;
     row.pay += pay;
@@ -375,7 +376,11 @@ export function paycheckBreakdown(payslips, rules, { by = 'month' } = {}) {
     row.net += p.net;
     // Whatever's left: benefits, insurance and other deductions.
     row.other += pay - p.taxes - p.retirement.current - p.hsa.current - p.net;
-    row.match += matchOn(rules, p.payDate, p.gross.current, p.retirement.current);
+    // The match each paycheck earns; a guaranteed share paid the next January is counted
+    // here too, and also kept in `matchLater` so it can be told apart.
+    const parts = matchParts(rules, p.payDate, p.gross.current, p.retirement.current);
+    row.match += parts.matched + parts.guaranteed;
+    if (parts.guaranteedMonth !== p.payDate.slice(0, 7)) row.matchLater += parts.guaranteed;
     rows.set(key, row);
   }
   const list = [...rows.values()]

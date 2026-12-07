@@ -197,6 +197,14 @@ describe('applyCategoryOverrides', () => {
     expect(Object.values(bandTotals(moved)).reduce((s, v) => s + v, 0)).toBe(point.netWorth);
   });
 
+  it('counts two accounts moved into a new category once', () => {
+    const moved = applyCategoryOverrides(point, {
+      [accountKey(point.accounts[0])]: 'Other assets', [accountKey(point.accounts[1])]: 'Other assets',
+    });
+    expect(moved.categories.find((c) => c.name === 'Other assets').total).toBe(6000);
+    expect(Object.values(bandTotals(moved)).reduce((s, v) => s + v, 0)).toBe(point.netWorth);
+  });
+
   it('ignores a category from the other group and unknown accounts', () => {
     expect(applyCategoryOverrides(point, { [accountKey(point.accounts[0])]: 'Loans', 'Nope||': 'Investments' })).toBe(point);
   });
@@ -349,5 +357,24 @@ describe('withoutHomeEquity', () => {
   it('leaves history with no account detail alone', () => {
     const history = [{ date: '2026-01-01', netWorth: 5 }];
     expect(withoutHomeEquity(history)).toBe(history);
+  });
+
+  it('doesn\'t treat a total with outside accounts as zero equity', () => {
+    const a = snap('2026-04-01', { cash: 1000, invest: 5000, home: 200000, card: 0, loan: -150000 });
+    const history = [
+      { date: '2026-01-01', source: 'manual', netWorth: 56000, accounts: [], categories: [], outsideByAccount: { HSA: 500 } },
+      a,
+    ];
+    expect(withoutHomeEquity(history).map((p) => p.netWorth)).toEqual([6000, 6000]);
+  });
+
+  it('takes nothing out before the home was bought', () => {
+    const a = snap('2026-04-01', { cash: 1000, invest: 5000, home: 200000, card: 0, loan: -150000 });
+    const history = [
+      { date: '2025-01-01', source: 'manual', netWorth: 4000, accounts: [], categories: [] },
+      { date: '2026-01-01', source: 'manual', netWorth: 56000, accounts: [], categories: [] },
+      a,
+    ];
+    expect(withoutHomeEquity(history, { since: '2025-09-01' }).map((p) => p.netWorth)).toEqual([4000, 6000, 6000]);
   });
 });

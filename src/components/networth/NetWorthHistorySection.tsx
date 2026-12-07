@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import type { FormEvent } from 'react';
 import { ClipboardPaste, LineChart as LineChartIcon, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
-  addOutsideAccounts, deleteNetWorthPoint, getCategoryOverrides, getNetWorthHistory, getOutsideAccounts, importNetWorthPoints,
+  addOutsideAccounts, deleteNetWorthPoint, doubleCountedAccounts, getCategoryOverrides, getNetWorthHistory, getOutsideAccounts, importNetWorthPoints,
   pointBefore, saveNetWorthSnapshot, setCategoryOverride, setNetWorthPoint,
 } from '../../db/netWorth.js';
 import {
@@ -165,8 +165,7 @@ export default function NetWorthHistorySection() {
   // An account outside Fidelity that this paste now lists with a balance would count twice.
   const doubleCounted = useMemo(() => {
     if (!parsed) return [];
-    const outside = new Set(history.flatMap((p) => Object.keys(p.outsideByAccount)).map((name) => name.trim().toLowerCase()));
-    return parsed.accounts.filter((a) => a.balance !== null && outside.has(a.name.trim().toLowerCase())).map((a) => a.name);
+    return doubleCountedAccounts(parsed.accounts, history.flatMap((p) => Object.keys(p.outsideByAccount)));
   }, [parsed, history]);
 
   const importHistory = () => {

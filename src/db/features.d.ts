@@ -7,11 +7,9 @@ import type {
   DbApi,
   DuplicatePair,
   MonthlySavings,
-  NetWorthPoint,
   RecurringCharge,
   ReimbursementStatus,
   TagSummary,
-  Transaction,
   YearSummary,
 } from '../types';
 
@@ -56,13 +54,14 @@ export function setAccountBalance(
   snapshot: { account: string; date: string; balance: number | string },
 ): Promise<void>;
 export function deleteAccountBalance(db: DbApi, id: number): Promise<void>;
-export function getNetWorthSeries(db: DbApi, options?: { months?: number; today?: string }): Promise<NetWorthPoint[]>;
 
+export function savingsRate(income: number, spent: number, payroll?: number): number | null;
 export function getYearSummary(db: DbApi, year: number): Promise<YearSummary>;
 export function getMonthlySavingsRate(db: DbApi, options?: { months?: number; today?: string }): Promise<MonthlySavings[]>;
 export function getCategoryNames(db: DbApi): Promise<string[]>;
-export function transactionsToCsv(rows: ReadonlyArray<Pick<Transaction, 'date' | 'description' | 'merchant' | 'amount' | 'category' | 'account' | 'tags'>>): string;
 export function getPossibleDuplicates(db: DbApi): Promise<DuplicatePair[]>;
+export interface BrokenSplit { id: number; date: string; description: string; account: string; amount: number; parts: number; partCount: number; missing: number }
+export function getBrokenSplits(db: DbApi): Promise<BrokenSplit[]>;
 export function monthBounds(month: string): { start: string; end: string; days: number };
 
 export interface ReimbursementSuggestion {

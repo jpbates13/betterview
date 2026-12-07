@@ -107,10 +107,13 @@ describe('the match and payroll saving', () => {
     const { rows, missing } = paycheckBreakdown([old, p, { ...p, payDate: '2026-06-30' }], rules);
     // Pay 1,999 = taxes 400 + retirement 250 + HSA 50 + other 50 + net 1,249; match 100 + 60.
     expect(rows).toEqual([
-      { key: '2026-06', paychecks: 2, pay: 3998, taxes: 800, retirement: 500, hsa: 100, other: 100, net: 2498, match: 320 },
+      { key: '2026-06', paychecks: 2, pay: 3998, taxes: 800, retirement: 500, hsa: 100, other: 100, net: 2498, match: 320, matchLater: 0 },
     ]);
     expect(missing).toBe(1);
     expect(paycheckBreakdown([p], rules, { by: 'year' }).rows[0]).toMatchObject({ key: '2026', pay: 1999 });
+    // A guaranteed share paid the next January is in the match and also called out.
+    const january = [{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3, paid: 'january' }];
+    expect(paycheckBreakdown([p], january).rows[0]).toMatchObject({ match: 160, matchLater: 60 });
   });
 
   it('adds up the match paycheck by paycheck when the whole year is saved', () => {

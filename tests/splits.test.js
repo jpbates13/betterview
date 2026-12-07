@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { csvFile, makeDb, visibleRows } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { importCsvToDatabase } from '../src/csvImporter.js';
+import { getBrokenSplits } from '../src/db/features.js';
 
 const header = 'Date,Description,Amount,Account,Category\n';
 
@@ -22,6 +23,18 @@ describe('manual splits', () => {
     await expect(q.deleteTransaction(db, half)).rejects.toThrow(/part of a split/);
     await q.undoSplitTransaction(db, half);
     expect(visibleRows(db)).toEqual([['COSTCO', -100, 'S']]);
+  });
+});
+
+describe('broken splits', () => {
+  it('finds a split whose parts no longer add up', async () => {
+    const db = makeDb();
+    await q.bootstrapSchema(db);
+    const { id } = await q.createTransaction(db, { date: '2026-03-01', description: 'LOAN PAYMENT', amount: -100, account: 'C', category: 'S' });
+    const { created_ids: [part] } = await q.splitTransaction(db, id, { splits: [{ category: 'Saving', amount: -30 }, { category: 'Home', amount: -70 }] });
+    expect(await getBrokenSplits(db)).toEqual([]);
+    db.raw.exec(`DELETE FROM transactions WHERE id = ${part}`); // a part lost some other way
+    expect(await getBrokenSplits(db)).toMatchObject([{ id, amount: -100, parts: -70, partCount: 1, missing: -30 }]);
   });
 });
 

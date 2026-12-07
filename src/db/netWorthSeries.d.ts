@@ -69,4 +69,4 @@ export function growthOutlook(options: {
   from: string; netWorth: number; invested: number; perMonth: number; returns?: Returns;
   savings?: { low: number | null; mid: number | null; high: number | null } | null; baseSaving?: number | null; months?: number; target?: number | null;
 }): { saving: number; low: Outlook; mid: Outlook; high: Outlook };
-export function withoutHomeEquity<T extends { date: string; netWorth: number }>(history: T[]): T[];
+export function withoutHomeEquity<T extends { date: string; netWorth: number }>(history: T[], options?: { since?: string | null }): T[];

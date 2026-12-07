@@ -79,8 +79,8 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
   // Everything below runs on this series: net worth, or net worth less home equity.
   const hasHome = useMemo(() => allHistory.some((p) => Math.abs(viewTotals(p).equity) >= 1), [allHistory]);
   const history = useMemo(
-    () => (excludeHome && hasHome ? withoutHomeEquity(allHistory) : allHistory),
-    [allHistory, excludeHome, hasHome],
+    () => (excludeHome && hasHome ? withoutHomeEquity(allHistory, { since: loan.origin?.date ?? null }) : allHistory),
+    [allHistory, excludeHome, hasHome, loan.origin],
   );
   const toggleHome = async (exclude: boolean) => {
     try {
@@ -109,9 +109,11 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
   // Mortgage principal is saving too, though the payment shows as spending. With the
   // loan's start and rate, that's the scheduled principal in this month's payment (extra
   // principal you pay is already saving in your transactions). Without them, it's the
-  // paydown trend less any extra principal a split payment already set aside.
+  // paydown trend less any extra principal a split payment already set aside. Without
+  // home equity, principal isn't saving at all, so the extra principal in your
+  // transactions comes back out.
   const principal = useMemo(() => {
-    if (excludeHome && hasHome) return { amount: 0, scheduled: false };
+    if (excludeHome && hasHome) return { amount: -(setAside?.perMonth ?? 0), scheduled: false };
     const owed = loanSeries(allHistory);
     const now = owed[owed.length - 1];
     if (now && now.value > 0 && loan.origin && loan.rate !== null) {
@@ -325,10 +327,12 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
                 ? [
                   `${signedWhole(fromTransactions.perMonth)} from take-home pay (income less spending, ${fromTransactions.months}-month average)`,
                   payroll ? `${moneyWhole(payroll.total)} payroll retirement, HSA and match (payslip of ${monthYear(payroll.asOf)})` : 'no payslip yet for payroll retirement (Savings tab)',
-                  principal.amount
+                  principal.amount < 0
+                    ? `− ${moneyWhole(-principal.amount)} extra mortgage principal (it goes to home equity, which is left out)`
+                    : principal.amount
                     ? `${moneyWhole(principal.amount)} ${principal.scheduled ? 'scheduled mortgage principal (extra principal is already in your transactions)' : `mortgage principal${setAside ? ` beyond the ${moneyWhole(setAside.perMonth)}/mo extra already set aside` : ''}`}`
                     : null,
-                ].filter(Boolean).join(' + ') + '.'
+                ].filter(Boolean).join(' + ').replace(' + − ', ' − ') + '.'
                 : `today's trend less ${returns.mid}% growth, which counts any better return as saving. Add transactions and a payslip for a real figure.`}
             </p>
           </div>
