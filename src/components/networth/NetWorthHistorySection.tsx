@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ClipboardPaste, LineChart as LineChartIcon, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   addOutsideAccounts, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importNetWorthPoints, pointBefore,
   saveNetWorthSnapshot, setNetWorthPoint,
@@ -24,15 +23,9 @@ import {
 import type { DbApi, NetWorthHistoryPoint, NetWorthWithOutside, ParsedNetWorth } from '../../types';
 import AccountBreakdown from './AccountBreakdown';
 import NetWorthExportMenu from './NetWorthExportMenu';
+import NetWorthChart from './NetWorthChart';
+import ChangeBreakdown from './ChangeBreakdown';
 
-const NET_WORTH_COLOR = '#2563EB';
-const RANGES = [
-  { key: '3m', label: '3M', days: 92 },
-  { key: '1y', label: '1Y', days: 366 },
-  { key: '5y', label: '5Y', days: 1827 },
-  { key: 'all', label: 'All', days: null },
-] as const;
-type RangeKey = (typeof RANGES)[number]['key'];
 type Panel = 'fidelity' | 'history' | 'figure' | null;
 
 const textareaClass = `${inputClass} font-mono text-xs h-40 resize-y`;
@@ -41,37 +34,6 @@ const signedMoney = (value: number) => `${value >= 0 ? '+' : '−'}${moneyWhole(
 const dateLabel = (iso: string) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-};
-const DAY_MS = 86_400_000;
-const toTime = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
-const isoOf = (time: number) => new Date(time).toISOString().slice(0, 10);
-
-/** Ticks on month or year boundaries, so the axis reads as a calendar. */
-function timeTicks(start: number, end: number): { ticks: number[]; format: (time: number) => string } {
-  const spanDays = (end - start) / DAY_MS;
-  const first = new Date(start);
-  if (spanDays > 3 * 366) {
-    const ticks: number[] = [];
-    for (let y = first.getUTCFullYear() + (first.getUTCMonth() > 0 || first.getUTCDate() > 1 ? 1 : 0); Date.UTC(y, 0, 1) <= end; y += 1) {
-      ticks.push(Date.UTC(y, 0, 1));
-    }
-    return { ticks, format: (t) => String(new Date(t).getUTCFullYear()) };
-  }
-  const step = [1, 2, 3, 6].find((months) => spanDays / 30.4 / months <= 7) ?? 12;
-  const ticks: number[] = [];
-  const y = first.getUTCFullYear();
-  let m = first.getUTCMonth() + (first.getUTCDate() > 1 ? 1 : 0);
-  m = Math.ceil(m / step) * step;
-  for (let t = Date.UTC(y, m, 1); t <= end; m += step, t = Date.UTC(y, m, 1)) ticks.push(t);
-  return {
-    ticks,
-    format: (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' }),
-  };
-}
-
-const shortDateLabel = (iso: string) => {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', year: '2-digit', day: 'numeric' });
 };
 
 function ChangeKpi({ history, days, label }: { history: NetWorthHistoryPoint[]; days: number; label: string }) {
@@ -101,7 +63,6 @@ export default function NetWorthHistorySection() {
   const mutate = useMutation();
 
   const [panel, setPanel] = useState<Panel>(null);
-  const [range, setRange] = useState<RangeKey>('1y');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -197,21 +158,6 @@ export default function NetWorthHistorySection() {
   };
 
   const latest = history[history.length - 1];
-  const rangeDays = RANGES.find((r) => r.key === range)?.days ?? null;
-  const chartData = useMemo(() => {
-    if (!latest) return [];
-    if (rangeDays === null) return history;
-    const start = new Date(`${latest.date}T00:00:00Z`);
-    start.setUTCDate(start.getUTCDate() - rangeDays);
-    const startIso = start.toISOString().slice(0, 10);
-    return history.filter((p) => p.date >= startIso);
-  }, [history, latest, rangeDays]);
-  // Points sit at their real dates, so a stretch with few figures still spans its time.
-  const timeData = useMemo(() => chartData.map((p) => ({ ...p, time: toTime(p.date) })), [chartData]);
-  const axis = useMemo(
-    () => (timeData.length > 1 ? timeTicks(timeData[0].time, timeData[timeData.length - 1].time) : null),
-    [timeData],
-  );
   const newestFirst = [...history].reverse();
   const visible = showAll ? newestFirst : newestFirst.slice(0, 10);
   const latestSnapshot = [...history].reverse().find((p) => p.source === 'fidelity');
@@ -401,74 +347,7 @@ export default function NetWorthHistorySection() {
               <ChangeKpi history={history} days={365} label="Last 12 months" />
             </div>
 
-            {history.length > 1 && (
-              <>
-                <div className="flex justify-end gap-1 mb-2" role="group" aria-label="Chart range">
-                  {RANGES.map((r) => (
-                    <button
-                      key={r.key}
-                      type="button"
-                      onClick={() => setRange(r.key)}
-                      aria-pressed={range === r.key}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium ${range === r.key ? 'bg-primary-50 text-primary-600' : 'text-gray-500 hover:bg-gray-100'}`}
-                    >
-                      {r.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="h-56 sm:h-72 -ml-2 mb-4">
-                  {chartData.length > 1 ? (
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={timeData} margin={{ top: 4, right: 12, bottom: 0, left: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-                        <XAxis
-                          dataKey="time"
-                          type="number"
-                          scale="time"
-                          domain={['dataMin', 'dataMax']}
-                          ticks={axis?.ticks}
-                          tickFormatter={(t) => axis?.format(Number(t)) ?? shortDateLabel(isoOf(Number(t)))}
-                          tick={{ fontSize: 11, fill: '#6B7280' }}
-                          tickLine={false}
-                          axisLine={false}
-                          minTickGap={16}
-                        />
-                        <YAxis
-                          tickFormatter={(v) => moneyWhole(v)}
-                          tick={{ fontSize: 11, fill: '#6B7280' }}
-                          tickLine={false}
-                          axisLine={false}
-                          width={80}
-                          domain={['auto', 'auto']}
-                        />
-                        <Tooltip
-                          formatter={(value, _name, item) => {
-                            const outside = (item?.payload as NetWorthWithOutside | undefined)?.outside ?? 0;
-                            return [`${money(Number(value))}${outside ? ` (incl. ${money(outside)} outside Fidelity)` : ''}`, 'Net worth'];
-                          }}
-                          labelFormatter={(label, payload) => {
-                            const point = payload?.[0]?.payload as NetWorthWithOutside | undefined;
-                            return `${dateLabel(point?.date ?? isoOf(Number(label)))}${point?.source === 'fidelity' ? ' · Fidelity snapshot' : ''}`;
-                          }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="netWorth"
-                          name="Net worth"
-                          stroke={NET_WORTH_COLOR}
-                          strokeWidth={2}
-                          dot={chartData.length <= 60 ? { r: 3 } : false}
-                          activeDot={{ r: 5 }}
-                          isAnimationActive={false}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  ) : (
-                    <Empty>Only one figure in this range. Pick a longer range.</Empty>
-                  )}
-                </div>
-              </>
-            )}
+            <NetWorthChart history={history} />
 
             <h3 className="text-sm font-semibold text-gray-700 mb-1">Recorded figures</h3>
             <ul className="divide-y divide-gray-100">
@@ -510,10 +389,19 @@ export default function NetWorthHistorySection() {
         )}
       </Section>
 
+      {history.filter((p) => p.source === 'fidelity').length > 1 && (
+        <Section
+          title="What changed"
+          description="How each category and account moved between two Fidelity snapshots."
+        >
+          <ChangeBreakdown history={history} />
+        </Section>
+      )}
+
       {latestSnapshot && (
         <Section
           title="Accounts"
-          description={`From the Fidelity snapshot of ${dateLabel(latestSnapshot.date)}${previousSnapshot ? `, with changes since ${dateLabel(previousSnapshot.date)}` : ''}.`}
+          description={`From the Fidelity snapshot of ${dateLabel(latestSnapshot.date)}${previousSnapshot ? `, with changes since ${dateLabel(previousSnapshot.date)}` : ''}. Click an account to see its history.`}
         >
           <AccountBreakdown
             categories={latestSnapshot.categories}
@@ -521,6 +409,7 @@ export default function NetWorthHistorySection() {
             previous={previousSnapshot?.accounts}
             assets={latestSnapshot.assets}
             liabilities={latestSnapshot.liabilities}
+            history={history}
           />
           {Object.keys(latestSnapshot.outsideByAccount).length > 0 && (
             <div className="mt-4 min-w-0">
