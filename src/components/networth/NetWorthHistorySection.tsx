@@ -124,13 +124,22 @@ export default function NetWorthHistorySection() {
   const effectiveSnapshotDate = snapshotDate || parsed?.date || today;
   const replacesDate = history.find((p) => p.date === effectiveSnapshotDate);
 
-  const saveSnapshot = () => {
+  // totalOnly drops the account detail, for a paste whose accounts don't add up.
+  const saveSnapshot = (totalOnly = false) => {
     if (!parsed) return;
+    const snapshot = totalOnly ? { ...parsed, categories: [], accounts: [] } : parsed;
     run(async (db) => {
-      await saveNetWorthSnapshot(db, { ...parsed, date: effectiveSnapshotDate });
-      return `Saved net worth of ${money(parsed.netWorth)} for ${dateLabel(effectiveSnapshotDate)}.`;
+      await saveNetWorthSnapshot(db, { ...snapshot, date: effectiveSnapshotDate });
+      return `Saved net worth of ${money(parsed.netWorth)} for ${dateLabel(effectiveSnapshotDate)}${totalOnly ? ' (total only)' : ''}.`;
     }, 'Could not save the snapshot.');
   };
+
+  // An account outside Fidelity that this paste now lists with a balance would count twice.
+  const doubleCounted = useMemo(() => {
+    if (!parsed) return [];
+    const outside = new Set(history.flatMap((p) => Object.keys(p.outsideByAccount)).map((name) => name.trim().toLowerCase()));
+    return parsed.accounts.filter((a) => a.balance !== null && outside.has(a.name.trim().toLowerCase())).map((a) => a.name);
+  }, [parsed, history]);
 
   const importHistory = () => {
     run(async (db) => {
@@ -233,13 +242,26 @@ export default function NetWorthHistorySection() {
                     />
                   </label>
                   <Kpi label="Net worth" value={money(parsed.netWorth)} />
-                  <Kpi label="Assets" value={money(parsed.assets)} />
-                  <Kpi label="Liabilities" value={money(parsed.liabilities)} />
+                  <Kpi label="Assets" value={parsed.assets === null ? '—' : money(parsed.assets)} />
+                  <Kpi label="Liabilities" value={parsed.liabilities === null ? '—' : money(parsed.liabilities)} />
                 </div>
-                {parsed.warnings.map((warning) => (
+                {[
+                  ...parsed.warnings,
+                  ...doubleCounted.map((name) => `${name} is also under "Accounts outside Fidelity" and now has a balance here, so it would count twice. Turn off "Add to net worth" for it below.`),
+                ].map((warning) => (
                   <p key={warning} className="text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">{warning}</p>
                 ))}
+                {(parsed.stale?.length ?? 0) > 0 && (
+                  <p className="text-xs text-gray-600">
+                    Not refreshed in over 30 days: {parsed.stale?.map((a) => `${a.name} (${a.updated})`).join(', ')}. Their old balances are counted as is.
+                  </p>
+                )}
                 <AccountBreakdown categories={parsed.categories} accounts={parsed.accounts} />
+                {parsed.mismatched && parsed.accounts.length > 0 && (
+                  <p className="text-sm text-gray-700">
+                    The accounts don't match the page's totals, so the paste may be cut off. Copy the whole page again, or save just the total.
+                  </p>
+                )}
                 {replacesDate && (
                   <p className="text-sm text-gray-600">
                     This replaces the {replacesDate.source === 'fidelity' ? 'snapshot' : 'figure'} already saved for {dateLabel(effectiveSnapshotDate)} ({money(replacesDate.recorded)}).
@@ -247,9 +269,20 @@ export default function NetWorthHistorySection() {
                 )}
                 <div className="flex gap-2 justify-end">
                   <button type="button" className={secondaryButtonClass} onClick={() => setPanel(null)}>Cancel</button>
-                  <button type="button" className={primaryButtonClass} disabled={isSaving} onClick={saveSnapshot}>
-                    {isSaving ? 'Saving…' : 'Save snapshot'}
-                  </button>
+                  {parsed.mismatched && parsed.accounts.length > 0 ? (
+                    <>
+                      <button type="button" className={secondaryButtonClass} disabled={isSaving} onClick={() => saveSnapshot(false)}>
+                        Save anyway
+                      </button>
+                      <button type="button" className={primaryButtonClass} disabled={isSaving} onClick={() => saveSnapshot(true)}>
+                        {isSaving ? 'Saving…' : 'Save the total only'}
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" className={primaryButtonClass} disabled={isSaving} onClick={() => saveSnapshot(false)}>
+                      {isSaving ? 'Saving…' : 'Save snapshot'}
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -420,6 +453,13 @@ export default function NetWorthHistorySection() {
             liabilities={latestSnapshot.liabilities}
             history={history}
           />
+          {latestSnapshot.accounts
+            .filter((a) => a.balance !== null && Object.keys(latestSnapshot.outsideByAccount).some((n) => n.trim().toLowerCase() === a.name.trim().toLowerCase()))
+            .map((a) => (
+              <p key={a.name} className="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                {a.name} has a balance in this snapshot and is also added from "Accounts outside Fidelity", so it counts twice. Turn off "Add to net worth" for it below.
+              </p>
+            ))}
           {Object.keys(latestSnapshot.outsideByAccount).length > 0 && (
             <div className="mt-4 min-w-0">
               <div className="flex items-baseline justify-between border-b border-gray-200 pb-1 mb-1">

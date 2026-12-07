@@ -35,19 +35,132 @@ const cleanLines = (text, { splitTabs = false } = {}) => String(text || '')
 export function parseFidelityNetWorth(text, { today } = {}) {
   const lines = cleanLines(text);
 
-  let asOf = null;
   let netWorth = null;
   for (let i = 0; i < lines.length; i += 1) {
-    // "As of 10/12/2026" (2026-10 layout) or "As of Dec-03-2026" (2026-12 layout). Later lines
-    // like "As of 06:55 p.m. ET Dec-03-2026" or the debt paydown's own date come after the first.
-    const asOfMatch = lines[i].match(/^As of\s+(\d{1,2}\/\d{1,2}\/\d{4}|[A-Za-z]{3,9}-\d{1,2}-\d{4})$/i);
-    if (asOfMatch && !asOf) asOf = parseDateToIso(asOfMatch[1], 'MDY');
     if (netWorth === null && /^Net worth$/i.test(lines[i])) {
       const next = lines.slice(i + 1, i + 3).find((line) => new RegExp(`^${MONEY}$`).test(line));
       if (next) netWorth = moneyValue(next);
     }
   }
+  const asOf = findAsOfDate(lines);
 
+  // Read the accounts both ways and keep whichever agrees with the page's own totals, so a
+  // page that mixes the two layouts can't produce junk categories.
+  const candidates = [parseInlineAccounts(lines), parseAccountBlocks(text)].filter(Boolean);
+  const scored = candidates.map((c) => ({ ...c, misses: reconcile(c).length }));
+  const best = scored
+    .filter((c) => c.accounts.length > 0)
+    .sort((x, y) => x.misses - y.misses || y.accounts.length - x.accounts.length)[0];
+  const totals = {
+    assets: best?.totals.assets ?? scored.map((c) => c.totals.assets).find((v) => v !== null) ?? null,
+    liabilities: best?.totals.liabilities ?? scored.map((c) => c.totals.liabilities).find((v) => v !== null) ?? null,
+  };
+  const categories = best?.categories ?? [];
+  const accounts = best?.accounts ?? [];
+
+  if (accounts.length === 0 && netWorth === null) return null;
+
+  const sum = (g) => round2(accounts.filter((a) => a.group === g).reduce((acc, a) => acc + (a.balance ?? 0), 0));
+  // With neither a page total nor any account, a side is unknown, not zero.
+  const assets = totals.assets ?? (accounts.length ? sum('asset') : null);
+  const liabilities = totals.liabilities ?? (accounts.length ? sum('liability') : null);
+  const resolvedNetWorth = netWorth ?? round2((assets ?? 0) + (liabilities ?? 0));
+
+  const warnings = [];
+  if (!asOf) warnings.push('No "As of" date found; using today.');
+  if (accounts.length === 0) {
+    // Show what came after the heading, so a new page layout can be diagnosed from the warning.
+    const raw = String(text).split(/\r?\n/).filter((line) => line.trim());
+    const at = raw.findIndex((line) => /Net worth accounts/i.test(line));
+    const sample = at >= 0
+      ? ` The lines after "Net worth accounts" were: ${JSON.stringify(raw.slice(at + 1, at + 5))}`
+      : ' The page has no "Net worth accounts" heading.';
+    warnings.push(`No account lines found; only the total will be saved.${sample}`);
+  }
+  const mismatches = accounts.length > 0 ? reconcile({ totals, categories, accounts }) : [];
+  warnings.push(...mismatches);
+  if (assets !== null && liabilities !== null && Math.abs(round2(assets + liabilities) - resolvedNetWorth) > 0.01) {
+    const message = `Assets minus liabilities is ${round2(assets + liabilities).toFixed(2)}, but the page says ${resolvedNetWorth.toFixed(2)}.`;
+    warnings.push(message);
+    mismatches.push(message);
+  }
+
+  const date = asOf || today || new Date().toISOString().slice(0, 10);
+  // Balances Fidelity hasn't refreshed in a month. Manual entries are dated when typed in.
+  const stale = accounts
+    .filter((a) => !/^Manual Entry$/i.test(a.institution) && daysOld(a.updated, date) > 30)
+    .map((a) => ({ name: a.name, updated: a.updated }));
+
+  return {
+    date,
+    netWorth: resolvedNetWorth,
+    assets,
+    liabilities,
+    categories,
+    accounts,
+    warnings,
+    stale,
+    // The accounts don't add up to the page's totals: likely a cut-off or misread paste.
+    mismatched: mismatches.length > 0,
+  };
+}
+
+// The page's own date: "As of 10/12/2026" or "As of Dec-03-2026" in the summary, else the
+// breakdown's "As of 06:55 p.m. ET Dec-03-2026". Never the debt paydown's date, which says
+// when the loan figures were last refreshed.
+function findAsOfDate(lines) {
+  const DATE = String.raw`(\d{1,2}\/\d{1,2}\/\d{4}|[A-Za-z]{3,9}-\d{1,2}-\d{4})`;
+  const plain = new RegExp(`^As of\\s+${DATE}$`, 'i');
+  const timed = new RegExp(`^As of\\s+\\d{1,2}:\\d{2}\\s*[ap]\\.?m\\.?(?:\\s+[A-Z]{2,3})?\\s+${DATE}$`, 'i');
+  const underDebt = (i) => lines.slice(Math.max(0, i - 3), i).some((line) => /debt paydown|pay down/i.test(line));
+  let fallback = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (underDebt(i)) continue;
+    const match = lines[i].match(plain);
+    if (match) return parseDateToIso(match[1], 'MDY');
+    const late = lines[i].match(timed);
+    if (late && !fallback) fallback = parseDateToIso(late[1], 'MDY');
+  }
+  return fallback;
+}
+
+// Every way the accounts disagree with the page: group totals, then each category's total.
+function reconcile({ totals, categories, accounts }) {
+  const out = [];
+  const sum = (rows) => round2(rows.reduce((acc, a) => acc + (a.balance ?? 0), 0));
+  for (const [group, key, label] of [['asset', 'assets', 'Asset'], ['liability', 'liabilities', 'Liability']]) {
+    const total = sum(accounts.filter((a) => a.group === group));
+    if (totals[key] !== null && Math.abs(total - totals[key]) > 0.01) {
+      out.push(`${label} accounts add up to ${total.toFixed(2)}, but the page says ${totals[key].toFixed(2)}.`);
+    }
+  }
+  for (const c of categories) {
+    const rows = accounts.filter((a) => a.group === c.group && a.category === c.name);
+    if (rows.length === 0 && Math.abs(c.total) < 0.01) continue;
+    const total = sum(rows);
+    if (Math.abs(total - c.total) > 0.01) out.push(`${c.name} accounts add up to ${total.toFixed(2)}, but the page says ${c.total.toFixed(2)}.`);
+  }
+  return out;
+}
+
+const UNIT_DAYS = { second: 0, sec: 0, min: 0, minute: 0, hour: 0, day: 1, week: 7, month: 30.44, year: 365.25 };
+
+/** How many days before `asOf` Fidelity last updated a balance ("3 weeks ago", "09/12/2025"). */
+export function daysOld(updated, asOf) {
+  const relative = String(updated || '').match(/^(\d+)\s+(second|sec|min|minute|hour|day|week|month|year)s?\s+ago$/i);
+  if (relative) return Number(relative[1]) * UNIT_DAYS[relative[2].toLowerCase()];
+  const iso = /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(updated || '') ? parseDateToIso(updated, 'MDY') : null;
+  if (!iso || !asOf) return 0;
+  return (Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${iso}T00:00:00Z`)) / 86_400_000;
+}
+
+/**
+ * Reads the 2026-10 layout, where each account is one line plus its institution:
+ *   "Card 2-$30.00CreditCard2 days ago"   name, balance, type (with last 4), last updated
+ *   "Example Card Co - via Direct Web API"
+ * and each group or category is one line ("Liabilities -$120,075.00", "Loans -$120,000.00").
+ */
+function parseInlineAccounts(lines) {
   const groupHeader = new RegExp(`^(Assets|Liabilities)\\s*(${MONEY})$`, 'i');
   const totalLine = new RegExp(`^([^$]*[A-Za-z][^$]*?)\\s*(${MONEY})$`);
   const accountLine = new RegExp(`^(.*?[A-Za-z0-9)].*?)\\s*(${MONEY})(.*)$`);
@@ -123,54 +236,7 @@ export function parseFidelityNetWorth(text, { today } = {}) {
     }
   }
 
-  // Since 2026-12 the page puts each total and each account field on a line of its own.
-  if (accounts.length === 0) {
-    const blocks = parseAccountBlocks(text);
-    if (blocks) {
-      categories.push(...blocks.categories);
-      accounts.push(...blocks.accounts);
-      if (totals.assets === null) totals.assets = blocks.totals.assets;
-      if (totals.liabilities === null) totals.liabilities = blocks.totals.liabilities;
-    }
-  }
-
-  if (accounts.length === 0 && netWorth === null) return null;
-
-  const sum = (g) => round2(accounts.filter((a) => a.group === g).reduce((acc, a) => acc + (a.balance ?? 0), 0));
-  const assets = totals.assets ?? sum('asset');
-  const liabilities = totals.liabilities ?? sum('liability');
-  const resolvedNetWorth = netWorth ?? round2(assets + liabilities);
-
-  const warnings = [];
-  if (!asOf) warnings.push('No "As of" date found; using today.');
-  if (accounts.length === 0) {
-    // Show what came after the heading, so a new page layout can be diagnosed from the warning.
-    const raw = String(text).split(/\r?\n/).filter((line) => line.trim());
-    const at = raw.findIndex((line) => /Net worth accounts/i.test(line));
-    const sample = at >= 0
-      ? ` The lines after "Net worth accounts" were: ${JSON.stringify(raw.slice(at + 1, at + 5))}`
-      : ' The page has no "Net worth accounts" heading.';
-    warnings.push(`No account lines found; only the total will be saved.${sample}`);
-  }
-  if (totals.assets !== null && accounts.length > 0 && Math.abs(sum('asset') - totals.assets) > 0.01) {
-    warnings.push(`Asset accounts add up to ${sum('asset').toFixed(2)}, but the page says ${totals.assets.toFixed(2)}.`);
-  }
-  if (totals.liabilities !== null && accounts.length > 0 && Math.abs(sum('liability') - totals.liabilities) > 0.01) {
-    warnings.push(`Liability accounts add up to ${sum('liability').toFixed(2)}, but the page says ${totals.liabilities.toFixed(2)}.`);
-  }
-  if (Math.abs(round2(assets + liabilities) - resolvedNetWorth) > 0.01) {
-    warnings.push(`Assets minus liabilities is ${round2(assets + liabilities).toFixed(2)}, but the page says ${resolvedNetWorth.toFixed(2)}.`);
-  }
-
-  return {
-    date: asOf || today || new Date().toISOString().slice(0, 10),
-    netWorth: resolvedNetWorth,
-    assets,
-    liabilities,
-    categories,
-    accounts,
-    warnings,
-  };
+  return { totals, categories, accounts };
 }
 
 const LIABILITY_CATEGORY = /credit|loan|mortgage|liabilit|debt/i;
@@ -196,7 +262,7 @@ function parseAccountBlocks(text) {
   const totals = { assets: null, liabilities: null };
   const head = lines.slice(0, start).filter(Boolean);
   for (let i = 0; i < head.length; i += 1) {
-    const label = head[i].match(/^(Assets|Liabilities)(?:\s*(${MONEY}))?$/i);
+    const label = head[i].match(new RegExp(`^(Assets|Liabilities)(?:\\s*(${MONEY}))?$`, 'i'));
     const key = label && label[1].toLowerCase();
     if (!key || totals[key] !== null) continue;
     if (label[2]) totals[key] = moneyValue(label[2]);

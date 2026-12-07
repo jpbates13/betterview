@@ -357,11 +357,16 @@ export interface NetWorthAccount {
 export interface ParsedNetWorth {
   date: string;
   netWorth: number;
-  assets: number;
-  liabilities: number;
+  /** null when the page gave no total and listed no accounts. */
+  assets: number | null;
+  liabilities: number | null;
   categories: NetWorthCategory[];
   accounts: NetWorthAccount[];
   warnings: string[];
+  /** Accounts Fidelity hasn't refreshed in over 30 days. */
+  stale?: { name: string; updated: string }[];
+  /** The accounts don't add up to the page's totals. */
+  mismatched?: boolean;
 }
 
 export interface NetWorthHistoryPoint {

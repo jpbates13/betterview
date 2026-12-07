@@ -53,3 +53,5 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+# Real Fidelity pastes for local parser tests (financial data, never commit)
+tests/real-pastes/
