@@ -1,0 +1,45 @@
+PayslipPage: 1 of 2
+Employee Name Sample Person Payroll FT Biweekly
+Employee Number 0000000 BIN# (Oregon only) Not Applicable
+Hire Date 01-Jan-2020 Employer Name Example Employer Inc.
+Job Title Example Role Employer Phone 1-800-555-0100
+Employee Address 1 Example Street
+Springfield, ST 00000
+Employer Address 2 Example Avenue
+Springfield, ST 00000
+Period Type Period Start Date Period End Date Payment Date Annual Salary
+Biweekly 01-Jun-2026 14-Jun-2026 19-Jun-2026 52,000.00
+Summary
+Description Current Year to Date
+Gross Earnings 2,000.00 26,000.00
+Imputed Earnings 1.00 13.00
+Pretax Deductions 300.00 3,900.00
+Employee Tax Deductions 400.00 5,200.00
+After Tax Deductions (Voluntary Deduction) 50.00 650.00
+Net Payment 1,249.00 16,237.00
+Earnings
+Description Start Date End Date Rate Hours YTD Hrs Amount YTD Amount
+Regular Salary 2,000.00 24,000.00
+Annual Bonus 2,000.00
+Pretax Deductions
+Description Current Year to Date
+401k BeforeTx 200.00 2,600.00
+HSA 50.00 650.00
+Medical Plan 40.00 520.00
+Bonus Def 401k 0.00 100.00
+Dental 10.00 130.00
+Employee Tax Deductions
+Description Current Year to Date
+FIT Withheld 250.00 3,250.00
+Social Security Withheld 124.00 1,612.00
+Medicare Withheld 26.00 338.00
+After Tax Deductions
+Description Current Year to Date
+Roth 401k 50.00 650.00
+Tax Withholding Information
+Type Marital Status Total Dependent Amount Extra Withholding
+FEDERAL_2020 Single 0.00 0.00
+PayslipPage: 2 of 2
+Net Pay Distribution
+Bank Name Branch Number Account Number Payment Amount
+EXAMPLE BANK 000000000 XXXXXXXX0000 1,249.00

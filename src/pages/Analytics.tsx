@@ -11,6 +11,7 @@ import SpendPacingChart, { type PacingData, type SpikeTransaction } from '../com
 import LifestyleInflationDial from '../components/charts/LifestyleInflationDial';
 import { useDatabase } from '../useDatabase';
 import { getBudgets } from '../db/features.js';
+import { getMatchRules, getPayslips, payrollByMonth } from '../db/payslips.js';
 import { Kpi } from '../components/planning/ui';
 import { money, moneyWhole, percent } from '../components/planning/shared';
 import {
@@ -87,6 +88,8 @@ export default function Analytics() {
   const [trendData, setTrendData] = useState<TrendPoint[]>([]);
   const [categoryData, setCategoryData] = useState<CategorySpending>({ categories: [], total_gross_expenses: 0, total_net_expenses: 0 });
   const [totalIncomeAmount, setTotalIncomeAmount] = useState(0);
+  // Payroll saving (retirement, HSA and match) by pay month, from saved payslips.
+  const [payrollMonths, setPayrollMonths] = useState<Record<string, number>>({});
   const [pacingData, setPacingData] = useState<PacingData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [comparisonMode, setComparisonMode] = useState<'previous-period' | 'previous-year'>('previous-period');
@@ -240,6 +243,8 @@ export default function Analytics() {
 
         setTrendData(trendRows);
         setCategoryData(categoryRows);
+        const [payslips, matchRules] = await Promise.all([getPayslips(db), getMatchRules(db)]);
+        setPayrollMonths(payrollByMonth(payslips, matchRules));
 
         // Calculate total income from trend data
         const totalIncome = (trendRows || []).reduce((sum, month) => sum + (month.total_income || 0), 0);
@@ -612,8 +617,18 @@ export default function Analytics() {
   const periodTotals = useMemo(() => {
     const income = trendData.reduce((sum, m) => sum + (Number(m.total_income) || 0), 0);
     const spent = trendData.reduce((sum, m) => sum + (Number(m.net_expenses) || 0), 0);
-    return { income, spent, savingsRate: income > 0 ? (income - spent) / income : null };
-  }, [trendData]);
+    // Payroll saving never reaches the bank, so it's added to both income and saving,
+    // for the months the trend covers.
+    const months = new Set(trendData.map((m) => String(m.month)));
+    const payroll = Object.entries(payrollMonths).filter(([month]) => months.has(month)).reduce((sum, [, v]) => sum + v, 0);
+    return {
+      income,
+      spent,
+      savingsRate: income > 0 ? (income - spent) / income : null,
+      payroll,
+      withPayroll: income > 0 && payroll > 0 ? (income + payroll - spent) / (income + payroll) : null,
+    };
+  }, [trendData, payrollMonths]);
 
   // How many months of budget the selected period covers.
   const periodMonths = useMemo(() => {
@@ -724,7 +739,9 @@ export default function Analytics() {
         <Kpi
           label="Savings rate"
           value={isLoading ? '…' : percent(periodTotals.savingsRate)}
-          hint={!isLoading && periodTotals.income > 0 ? `${moneyWhole(periodTotals.income - periodTotals.spent)} saved` : (!isLoading ? 'No income in this period' : undefined)}
+          hint={!isLoading && periodTotals.income > 0
+            ? `${moneyWhole(periodTotals.income - periodTotals.spent)} saved${periodTotals.withPayroll !== null ? `; ${percent(periodTotals.withPayroll)} with ${moneyWhole(periodTotals.payroll)} payroll saving` : ''}`
+            : (!isLoading ? 'No income in this period' : undefined)}
           tone={isLoading || periodTotals.savingsRate === null ? 'neutral' : periodTotals.savingsRate < 0 ? 'bad' : periodTotals.savingsRate >= 0.2 ? 'good' : 'neutral'}
         />
       </div>

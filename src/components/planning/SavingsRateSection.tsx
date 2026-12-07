@@ -4,15 +4,17 @@ import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { getMonthlySavingsRate, getYearSummary } from '../../db/features.js';
+import { getMatchRules, getPayslips, payrollByMonth } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Loading, Section } from './ui';
 import { money, moneyWhole, monthLabel, percent, todayIso, useDbData } from './shared';
 import type { DbApi, MonthlySavings } from '../../types';
 
-type Data = { series: MonthlySavings[]; yearRate: number | null; yearIncome: number; yearSpent: number };
+type Data = { series: MonthlySavings[]; yearIncome: number; yearSpent: number; payroll: Record<string, number> };
 
 const INCOME_COLOR = '#10B981';
 const SPENT_COLOR = '#64748B';
 const RATE_COLOR = '#2563EB';
+const PAYROLL_COLOR = '#8b5cf6';
 
 const RANGES = [6, 12, 24] as const;
 
@@ -21,20 +23,37 @@ const rateTone = (rate: number | null) => (rate === null ? 'neutral' : rate < 0 
 export default function SavingsRateSection() {
   const today = todayIso();
   const [months, setMonths] = useState<number>(12);
+  const [withPayroll, setWithPayroll] = useState(true);
   const load = useCallback(async (db: DbApi): Promise<Data> => {
-    const [series, year] = await Promise.all([
+    const [series, year, payslips, rules] = await Promise.all([
       getMonthlySavingsRate(db, { months, today }),
       getYearSummary(db, Number(today.slice(0, 4))),
+      getPayslips(db),
+      getMatchRules(db),
     ]);
-    return { series, yearRate: year.savingsRate, yearIncome: year.income, yearSpent: year.netSpent };
+    return { series, yearIncome: year.income, yearSpent: year.netSpent, payroll: payrollByMonth(payslips, rules) };
   }, [months, today]);
-  const { data, isLoading, error } = useDbData(load, { series: [], yearRate: null, yearIncome: 0, yearSpent: 0 } as Data);
+  const { data, isLoading, error } = useDbData(load, { series: [], yearIncome: 0, yearSpent: 0, payroll: {} } as Data);
 
-  const current = data.series[data.series.length - 1];
-  const totals = data.series.reduce((acc, p) => ({ income: acc.income + p.income, spent: acc.spent + p.spent }), { income: 0, spent: 0 });
-  const rangeRate = totals.income > 0 ? (totals.income - totals.spent) / totals.income : null;
-  const hasData = data.series.some((p) => p.income > 0 || p.spent > 0);
-  const chartData = data.series.map((p) => ({
+  // Payroll saving (retirement, HSA and match from payslips) never reaches the bank, so
+  // it's added to both what came in and what was saved.
+  const hasPayroll = Object.keys(data.payroll).length > 0;
+  const counting = hasPayroll && withPayroll;
+  const payrollIn = (month: string) => (counting ? data.payroll[month] ?? 0 : 0);
+  const rate = (income: number, spent: number, payroll: number) => (income + payroll > 0 ? (income + payroll - spent) / (income + payroll) : null);
+  const series = data.series.map((p) => {
+    const payroll = payrollIn(p.month);
+    return { ...p, payroll, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll) : null };
+  });
+  const year = today.slice(0, 4);
+  const yearPayroll = counting ? Object.entries(data.payroll).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0) : 0;
+  const yearRate = data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll) : null;
+
+  const current = series[series.length - 1];
+  const totals = series.reduce((acc, p) => ({ income: acc.income + p.income, spent: acc.spent + p.spent, payroll: acc.payroll + p.payroll }), { income: 0, spent: 0, payroll: 0 });
+  const rangeRate = totals.income > 0 ? rate(totals.income, totals.spent, totals.payroll) : null;
+  const hasData = series.some((p) => p.income > 0 || p.spent > 0);
+  const chartData = series.map((p) => ({
     ...p,
     label: monthLabel(p.month),
     ratePct: p.savingsRate === null ? null : Math.round(p.savingsRate * 1000) / 10,
@@ -44,8 +63,17 @@ export default function SavingsRateSection() {
     <Section
       icon={PiggyBank}
       title="Savings rate"
-      description="Share of income left after spending. Uses the same income and spending rules as Analytics."
+      description={counting
+        ? 'Share of take-home pay plus payroll saving (retirement, HSA and match from your payslips) left after spending.'
+        : 'Share of income left after spending. Uses the same income and spending rules as Analytics.'}
       action={(
+        <div className="flex flex-wrap items-center justify-end gap-2">
+        {hasPayroll && (
+          <label className="inline-flex items-center gap-1.5 text-xs text-gray-600">
+            <input type="checkbox" checked={withPayroll} onChange={(e) => setWithPayroll(e.target.checked)} />
+            Count payroll saving
+          </label>
+        )}
         <div className="inline-flex bg-gray-100 p-1 rounded-lg" role="group" aria-label="Months shown">
           {RANGES.map((n) => (
             <button
@@ -58,6 +86,7 @@ export default function SavingsRateSection() {
               {n}m
             </button>
           ))}
+        </div>
         </div>
       )}
     >
@@ -76,12 +105,17 @@ export default function SavingsRateSection() {
               hint={current ? `${moneyWhole(current.saved)} saved so far` : undefined}
             />
             <Kpi
-              label={`${today.slice(0, 4)} so far`}
-              value={percent(data.yearRate)}
-              tone={rateTone(data.yearRate)}
-              hint={`${moneyWhole(data.yearIncome - data.yearSpent)} saved`}
+              label={`${year} so far`}
+              value={percent(yearRate)}
+              tone={rateTone(yearRate)}
+              hint={`${moneyWhole(data.yearIncome - data.yearSpent + yearPayroll)} saved`}
             />
-            <Kpi label={`Last ${months} months`} value={percent(rangeRate)} tone={rateTone(rangeRate)} hint={`${moneyWhole(totals.income - totals.spent)} saved`} />
+            <Kpi
+              label={`Last ${months} months`}
+              value={percent(rangeRate)}
+              tone={rateTone(rangeRate)}
+              hint={`${moneyWhole(totals.income - totals.spent + totals.payroll)} saved${counting ? `, ${moneyWhole(totals.payroll)} of it through payroll` : ''}`}
+            />
           </div>
 
           <h3 className="text-sm font-semibold text-gray-700 mb-2">Income and spending</h3>
@@ -93,7 +127,8 @@ export default function SavingsRateSection() {
                 <YAxis tickFormatter={(v) => moneyWhole(v)} tick={{ fontSize: 11, fill: '#6B7280' }} tickLine={false} axisLine={false} width={64} />
                 <Tooltip formatter={(value, name) => [money(Number(value)), name]} cursor={{ fill: '#F3F4F6' }} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="income" name="Income" fill={INCOME_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />
+                <Bar dataKey="income" name={counting ? 'Take-home income' : 'Income'} stackId="in" fill={INCOME_COLOR} radius={counting ? undefined : [4, 4, 0, 0]} maxBarSize={24} />
+                {counting && <Bar dataKey="payroll" name="Payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
                 <Bar dataKey="spent" name="Spending" fill={SPENT_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>

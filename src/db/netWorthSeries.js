@@ -206,7 +206,7 @@ export function valueOn(history, date) {
  * change splits into what you saved and the rest (markets, home value, payroll retirement
  * contributions and debt principal, which don't show up as saving).
  */
-export function monthlyChanges(history, savedByMonth = {}) {
+export function monthlyChanges(history, savedByMonth = {}, payrollByMonth = {}) {
   if (history.length < 2) return [];
   const months = [];
   let month = history[0].date.slice(0, 7);
@@ -216,12 +216,14 @@ export function monthlyChanges(history, savedByMonth = {}) {
     if (previous !== null && end !== null) {
       const change = round2(end - previous);
       const saved = savedByMonth[month];
+      const payroll = payrollByMonth[month];
       months.push({
         month,
         end,
         change,
         saved: saved === undefined ? null : round2(saved),
-        growth: saved === undefined ? null : round2(change - saved),
+        payroll: payroll === undefined ? null : round2(payroll),
+        growth: saved === undefined ? null : round2(change - saved - (payroll ?? 0)),
       });
     }
     previous = end;
@@ -230,8 +232,8 @@ export function monthlyChanges(history, savedByMonth = {}) {
 }
 
 /** One row per calendar year: where it ended, the change, and its best and worst months. */
-export function yearSummaries(history, savedByMonth = {}) {
-  const months = monthlyChanges(history, savedByMonth);
+export function yearSummaries(history, savedByMonth = {}, payrollByMonth = {}) {
+  const months = monthlyChanges(history, savedByMonth, payrollByMonth);
   const years = new Map();
   for (const m of months) {
     const year = Number(m.month.slice(0, 4));
@@ -245,6 +247,8 @@ export function yearSummaries(history, savedByMonth = {}) {
     const start = round2(end - change);
     const withSaved = list.filter((m) => m.saved !== null);
     const saved = withSaved.length ? round2(withSaved.reduce((s, m) => s + m.saved, 0)) : null;
+    const withPayroll = list.filter((m) => m.payroll !== null);
+    const payroll = withPayroll.length ? round2(withPayroll.reduce((s, m) => s + m.payroll, 0)) : null;
     const best = list.reduce((a, b) => (b.change > a.change ? b : a));
     const worst = list.reduce((a, b) => (b.change < a.change ? b : a));
     return {
@@ -254,6 +258,7 @@ export function yearSummaries(history, savedByMonth = {}) {
       change,
       changePct: start !== 0 ? change / Math.abs(start) : null,
       saved,
+      payroll,
       growth: saved === null ? null : round2(withSaved.reduce((s, m) => s + m.growth, 0)),
       monthsCovered: list.length,
       best,
@@ -321,13 +326,14 @@ export const DEFAULT_RETURNS = { low: 4, mid: 6, high: 8 };
 /**
  * Net worth ahead in three outlooks. Investments grow at each yearly return, compounding
  * monthly, and each month adds that outlook's saving, invested; everything else stays as it
- * is. A saving left null is today's pace less what the middle return would have added to
- * your investments, so the middle outlook starts at today's pace and bends up from there.
+ * is. A saving left null is `baseSaving`, or without it today's pace less what the middle
+ * return would have added to your investments (which counts any return above that as saving).
  */
 export function growthOutlook({
-  from, netWorth, invested, perMonth, returns = DEFAULT_RETURNS, savings = null, months = 360, target = null,
+  from, netWorth, invested, perMonth, returns = DEFAULT_RETURNS, savings = null, baseSaving = null, months = 360, target = null,
 }) {
-  const saving = perMonth - (invested * returns.mid) / 1200;
+  // `baseSaving`, when known (say from transactions and payslips), replaces the estimate.
+  const saving = baseSaving ?? perMonth - (invested * returns.mid) / 1200;
   const rest = netWorth - invested;
   const heading = target !== null && target > netWorth;
   const run = (level) => {

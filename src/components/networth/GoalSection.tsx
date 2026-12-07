@@ -6,10 +6,14 @@ import {
   getGoalExcludesHome, getNetWorthGoal, getOutlookSettings, setGoalExcludesHome, setNetWorthGoal, setOutlookSettings,
 } from '../../db/netWorth.js';
 import type { OutlookSettings } from '../../db/netWorth.js';
-import { DEFAULT_RETURNS, growthOutlook, trendPerMonth, viewTotals, withoutHomeEquity } from '../../db/netWorthSeries.js';
+import {
+  DEFAULT_RETURNS, growthOutlook, loanSeries, trendPerMonth, viewTotals, withoutHomeEquity,
+} from '../../db/netWorthSeries.js';
+import { getMonthlySavingsRate } from '../../db/features.js';
+import { getMatchRules, getPayslips, payrollPerMonth } from '../../db/payslips.js';
 import { ErrorNote, Kpi, Section } from '../planning/ui';
 import {
-  errorMessage, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass, useDbData, useMutation,
+  errorMessage, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass, todayIso, useDbData, useMutation,
 } from '../planning/shared';
 import type { DbApi, NetWorthWithOutside } from '../../types';
 import { yearTicks } from './chartTicks';
@@ -18,6 +22,7 @@ const HISTORY_COLOR = '#257de0';
 const GOAL_COLOR = '#008a17';
 const toTime = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 const monthYear = (iso: string) => new Date(toTime(iso)).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const signedWhole = (value: number) => `${value < 0 ? '−' : ''}${moneyWhole(Math.abs(value))}`;
 const compact = (value: number) => {
   const abs = Math.abs(value);
   const sign = value < 0 ? '−' : '';
@@ -41,13 +46,27 @@ const LEVEL_NAMES: Record<Level, string> = { low: 'Pessimistic', mid: 'Realistic
 
 /** A net worth goal, your recent pace, and where that pace leads. */
 export default function GoalSection({ history: allHistory }: { history: NetWorthWithOutside[] }) {
-  const load = useCallback(async (db: DbApi) => ({
-    goal: await getNetWorthGoal(db), settings: await getOutlookSettings(db), excludeHome: await getGoalExcludesHome(db),
-  }), []);
-  const { data: { goal, settings, excludeHome }, error: loadError } = useDbData(load, {
+  const today = todayIso();
+  const load = useCallback(async (db: DbApi) => {
+    const months = await getMonthlySavingsRate(db, { months: 12, today });
+    const withTransactions = months.filter((m) => m.income > 0 || m.spent > 0);
+    return {
+      goal: await getNetWorthGoal(db),
+      settings: await getOutlookSettings(db),
+      excludeHome: await getGoalExcludesHome(db),
+      // What you saved from take-home pay: income less spending, averaged over months with transactions.
+      fromTransactions: withTransactions.length
+        ? { perMonth: withTransactions.reduce((sum, m) => sum + m.saved, 0) / withTransactions.length, months: withTransactions.length }
+        : null,
+      payroll: payrollPerMonth(await getPayslips(db), await getMatchRules(db)),
+    };
+  }, [today]);
+  const { data: { goal, settings, excludeHome, fromTransactions, payroll }, error: loadError } = useDbData(load, {
     goal: null as { amount: number; label: string } | null,
     settings: null as OutlookSettings | null,
     excludeHome: false,
+    fromTransactions: null as { perMonth: number; months: number } | null,
+    payroll: null as ReturnType<typeof payrollPerMonth>,
   });
   // Everything below runs on this series: net worth, or net worth less home equity.
   const hasHome = useMemo(() => allHistory.some((p) => Math.abs(viewTotals(p).equity) >= 1), [allHistory]);
@@ -79,17 +98,26 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
     const snapshot = [...history].reverse().find((p) => p.accounts.length > 0 || Object.keys(p.outsideByAccount).length > 0);
     return snapshot ? Math.max(0, viewTotals(snapshot).invested) : 0;
   }, [history]);
+  // Mortgage principal is saving too, though the whole payment shows as spending.
+  const principal = useMemo(() => {
+    if (excludeHome && hasHome) return 0;
+    const paydown = trendPerMonth(loanSeries(allHistory));
+    return paydown !== null && paydown < 0 ? -paydown : 0;
+  }, [allHistory, excludeHome, hasHome]);
+  // The saving a blank field uses: transactions, payroll and principal when there are
+  // transactions to go on; otherwise the outlook estimates it from your pace.
+  const baseSaving = fromTransactions ? fromTransactions.perMonth + (payroll?.total ?? 0) + principal : null;
   const outlook = useMemo(() => {
     if (!latest || pace === null) return null;
     const target = goal && goal.amount > latest.netWorth ? goal.amount : null;
-    const all = growthOutlook({ from: latest.date, netWorth: latest.netWorth, invested, perMonth: pace, returns, savings, target });
+    const all = growthOutlook({ from: latest.date, netWorth: latest.netWorth, invested, perMonth: pace, returns, savings, baseSaving, target });
     const reached = { low: all.low.reached, mid: all.mid.reached, high: all.high.reached };
     // Run to the goal in the middle outlook when it's within 30 years, otherwise five years ahead.
     const span = reached.mid ? Math.max(12, all.mid.points.findIndex((p) => p.date === reached.mid) + 1) : 60;
     const points = all.mid.points.slice(0, span).map((p, i) => ({ ...p, low: all.low.points[i].value, high: all.high.points[i].value }));
     const ahead = (months: number) => ({ low: all.low.points[months - 1].value, mid: all.mid.points[months - 1].value, high: all.high.points[months - 1].value });
     return { points, reached, saving: all.saving, in1y: ahead(12), in5y: ahead(60) };
-  }, [latest, pace, goal, invested, returns, savings]);
+  }, [latest, pace, goal, invested, returns, savings, baseSaving]);
 
   const rows: ChartRow[] = useMemo(() => {
     if (!latest || !outlook) return [];
@@ -271,7 +299,14 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
             )}
             {draft === null && settings && <button type="button" className={secondaryButtonClass} onClick={resetOutlooks}>Reset</button>}
             <p className="text-xs text-gray-500 flex-1 min-w-48">
-              Growth on {moneyWhole(invested)} invested, plus each month's saving. A blank saving uses your pace: about {outlook.saving >= 0 ? '' : '−'}{moneyWhole(Math.abs(outlook.saving))}/mo, today's trend less {returns.mid}% growth. Home value and debts stay as they are.
+              Growth on {moneyWhole(invested)} invested, plus each month's saving. A blank saving uses about {signedWhole(outlook.saving)}/mo:{' '}
+              {fromTransactions
+                ? [
+                  `${signedWhole(fromTransactions.perMonth)} from take-home pay (income less spending, ${fromTransactions.months}-month average)`,
+                  payroll ? `${moneyWhole(payroll.total)} payroll retirement, HSA and match (payslip of ${monthYear(payroll.asOf)})` : 'no payslip yet for payroll retirement (Savings tab)',
+                  principal ? `${moneyWhole(principal)} mortgage principal` : null,
+                ].filter(Boolean).join(' + ') + '.'
+                : `today's trend less ${returns.mid}% growth, which counts any better return as saving. Add transactions and a payslip for a real figure.`}
             </p>
           </div>
         </form>

@@ -123,10 +123,15 @@ describe('net worth views and months', () => {
     ];
     const months = monthlyChanges(history, { '2025-12': 300, '2026-01': 200 });
     expect(months).toEqual([
-      { month: '2025-12', end: 1500, change: 500, saved: 300, growth: 200 },
-      { month: '2026-01', end: 1400, change: -100, saved: 200, growth: -300 },
-      { month: '2026-02', end: 2000, change: 600, saved: null, growth: null },
+      { month: '2025-12', end: 1500, change: 500, saved: 300, payroll: null, growth: 200 },
+      { month: '2026-01', end: 1400, change: -100, saved: 200, payroll: null, growth: -300 },
+      { month: '2026-02', end: 2000, change: 600, saved: null, payroll: null, growth: null },
     ]);
+    // Payroll saving comes out of "everything else" in the months it covers.
+    const withPayroll = monthlyChanges(history, { '2025-12': 300, '2026-01': 200 }, { '2026-01': 150 });
+    expect(withPayroll[0]).toMatchObject({ payroll: null, growth: 200 });
+    expect(withPayroll[1]).toMatchObject({ payroll: 150, growth: -450 });
+    expect(yearSummaries(history, { '2026-01': 200 }, { '2026-01': 150 })[0]).toMatchObject({ saved: 200, payroll: 150, growth: -450 });
     const [y2026, y2025] = yearSummaries(history, { '2025-12': 300, '2026-01': 200 });
     expect(y2026).toMatchObject({ year: 2026, start: 1500, end: 2000, change: 500, saved: 200, growth: -300, monthsCovered: 2 });
     expect(y2026.best.month).toBe('2026-02');
@@ -308,6 +313,12 @@ describe('growthOutlook', () => {
     const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, months: 12 });
     expect(o.low.points[11].value).toBe(112000);
     expect(o.high.points[11].value).toBe(112000);
+  });
+
+  it('uses a known saving in place of the estimate', () => {
+    const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, baseSaving: 300, months: 12 });
+    expect(o.saving).toBe(300);
+    expect(o.mid.points[11].value).toBe(103600);
   });
 
   it('uses a saving you set for an outlook, and the derived one for the rest', () => {
