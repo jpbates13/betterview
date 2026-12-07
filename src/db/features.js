@@ -1,7 +1,7 @@
 // Budgets, tags, reimbursements, recurring charges, net worth and yearly summaries.
 import { saveDbToBrowser } from '../dbStorage.js';
 import {
-  bootstrapSchema, getAnalyticsInclusionSql, getAnalyticsSql, getCategoryNetSpending, syncLinkedReimbursementCategories,
+  bootstrapSchema, getAnalyticsInclusionSql, getAnalyticsSettingsConfig, getAnalyticsSql, getCategoryNetSpending, syncLinkedReimbursementCategories,
 } from '../dbQueries.js';
 import { binds, changes, inTransaction, normalizeText, placeholders, queryRows, round2, toNumber } from './sql.js';
 
@@ -630,3 +630,29 @@ export async function getPossibleDuplicates(db) {
 }
 
 export { monthBounds };
+
+/**
+ * Money that split payments already set aside from spending: the part of a split payment
+ * left out of spending (like a mortgage payment's principal put in a savings category)
+ * while another part of the same payment counts as spending. Averaged over the months
+ * from `start` to `end` that have one. Null when there are none.
+ */
+export async function getSplitSetAside(db, { start, end }) {
+  await bootstrapSchema(db);
+  const included = await getAnalyticsInclusionSql(db);
+  const rows = await queryRows(db, `
+    SELECT id, split_parent_id AS parent, date, amount, description, category, (${included}) AS counted
+    FROM transactions
+    WHERE is_hidden = 0 AND split_parent_id IS NOT NULL AND date BETWEEN ? AND ?;
+  `, binds(start, end));
+  // Only parts left out by their category (like "Saving"); a part left out for its
+  // description is something else.
+  const keywords = ((await getAnalyticsSettingsConfig(db))?.excluded_category_keywords ?? []).map((k) => String(k).toLowerCase());
+  const byCategory = (r) => keywords.some((k) => k && String(r.category ?? '').toLowerCase().includes(k));
+  const parentsWithSpending = new Set(rows.filter((r) => Number(r.counted) && Number(r.amount) < 0).map((r) => r.parent));
+  const setAside = rows.filter((r) => !Number(r.counted) && byCategory(r) && Number(r.amount) < 0 && parentsWithSpending.has(r.parent));
+  if (!setAside.length) return null;
+  const months = new Set(setAside.map((r) => String(r.date).slice(0, 7)));
+  const total = setAside.reduce((sum, r) => sum - Number(r.amount), 0);
+  return { perMonth: round2(total / months.size), months: months.size, description: normalizeText(setAside[setAside.length - 1].description) };
+}

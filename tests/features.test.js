@@ -352,3 +352,18 @@ describe('a linked reimbursement follows its expense category', () => {
     expect(categoryOf(again, cashout)).toBe('Gifts');
   });
 });
+
+describe('split payments that set money aside', () => {
+  it('averages the part a split leaves out of spending by its category', async () => {
+    const db = await freshDb();
+    for (const date of ['2026-01-20', '2026-02-20']) {
+      const { id } = await tx(db, date, 'LOAN SERVICER', -1000, 'Home');
+      await q.splitTransaction(db, id, { splits: [{ category: 'Home', amount: -800 }, { category: 'Saving', amount: -200 }] });
+    }
+    // A plain transfer isn't part of a split payment.
+    await tx(db, '2026-02-01', 'Transfer to brokerage', -500, 'Transfers');
+    expect(await f.getSplitSetAside(db, { start: '2026-01-01', end: '2026-02-28' }))
+      .toEqual({ perMonth: 200, months: 2, description: 'LOAN SERVICER' });
+    expect(await f.getSplitSetAside(db, { start: '2026-03-01', end: '2026-03-31' })).toBeNull();
+  });
+});

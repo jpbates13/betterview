@@ -301,18 +301,27 @@ export function payrollPerMonth(payslips, rules) {
 
 /**
  * Each year's totals from the latest payslip saved for it (its year-to-date column), with
- * the match worked out on them. `complete` when that payslip is from late December.
+ * the match. `complete` when that payslip is from late December.
  */
 export function payrollByYear(payslips, rules, today = new Date().toISOString().slice(0, 10)) {
   const byYear = new Map();
-  for (const p of payslips) byYear.set(p.payDate.slice(0, 4), p);
-  return [...byYear.entries()].map(([year, p]) => {
-    const parts = matchParts(rules, p.payDate, p.gross.ytd, p.retirement.ytd);
-    const match = round2(parts.matched + parts.guaranteed);
+  for (const p of payslips) byYear.set(p.payDate.slice(0, 4), [...(byYear.get(p.payDate.slice(0, 4)) ?? []), p]);
+  return [...byYear.entries()].map(([year, slips]) => {
+    const p = slips[slips.length - 1];
+    // With every paycheck of the year saved, the match is added up paycheck by paycheck,
+    // so a rule that changed mid-year applies only from its date. Otherwise it's worked
+    // out on the latest payslip's year-to-date figures.
+    const paid = round2(slips.reduce((sum, s) => sum + s.gross.current, 0));
+    const everyPaycheck = Math.abs(paid - p.gross.ytd) <= Math.max(1, p.gross.ytd * 0.005);
+    const parts = everyPaycheck
+      ? slips.map((s) => matchParts(rules, s.payDate, s.gross.current, s.retirement.current))
+      : [matchParts(rules, p.payDate, p.gross.ytd, p.retirement.ytd)];
+    const match = round2(parts.reduce((sum, m) => sum + m.matched + m.guaranteed, 0));
+    const pendingMonth = parts[parts.length - 1].guaranteedMonth;
     return {
       // A guaranteed share paid the next January that hasn't arrived yet.
-      pending: parts.guaranteedMonth > today.slice(0, 7) ? parts.guaranteed : 0,
-      pendingMonth: parts.guaranteedMonth,
+      pending: round2(parts.filter((m) => m.guaranteedMonth > today.slice(0, 7)).reduce((sum, m) => sum + m.guaranteed, 0)),
+      pendingMonth,
       year: Number(year),
       asOf: p.payDate,
       complete: p.payDate >= `${year}-12-15`,
@@ -393,6 +402,13 @@ export function matchDeposits(payslips, deposits) {
     } else unmatched.push(p.payDate);
   }
   return { matched, unmatched };
+}
+
+/** The date of your first transaction, or null without any. */
+export async function getFirstTransactionDate(db) {
+  await bootstrapSchema(db);
+  const [row] = await queryRows(db, 'SELECT MIN(date) AS first FROM transactions WHERE is_hidden = 0;');
+  return row?.first ? String(row.first).slice(0, 10) : null;
 }
 
 /** Deposits in your transactions that could be paychecks: credits over $100 in a date range. */
