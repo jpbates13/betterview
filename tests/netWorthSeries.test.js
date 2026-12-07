@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, growthOutlook, loanSchedule, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, growthOutlook, loanSchedule, unifyAccounts, withoutHomeEquity, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -315,5 +315,28 @@ describe('growthOutlook', () => {
     expect([o.low.saving, o.mid.saving, o.high.saving]).toEqual([200, 1000, 2000]);
     expect(o.low.points[11].value).toBe(102400);
     expect(o.high.points[11].value).toBe(124000);
+  });
+});
+
+describe('withoutHomeEquity', () => {
+  it('takes out each snapshot\'s equity and fills in the points around them', () => {
+    const a = snap('2026-02-01', { cash: 1000, invest: 5000, home: 200000, card: 0, loan: -150000 });
+    const b = snap('2026-04-01', { cash: 1000, invest: 5000, home: 210000, card: 0, loan: -148000 });
+    const history = [
+      { date: '2026-01-01', source: 'manual', netWorth: 50000, accounts: [], categories: [] },
+      a,
+      { date: '2026-03-02', source: 'manual', netWorth: 60000, accounts: [], categories: [] },
+      b,
+      { date: '2026-05-01', source: 'manual', netWorth: 70000, accounts: [], categories: [] },
+    ];
+    const values = withoutHomeEquity(history).map((p) => p.netWorth);
+    // Equity 50,000 on Feb 1 and 62,000 on Apr 1: 29 of 59 days along on Mar 2.
+    expect(values[2]).toBeCloseTo(60000 - (50000 + 12000 * (29 / 59)), 1);
+    expect(values.filter((_, i) => i !== 2)).toEqual([0, 6000, 6000, 8000]);
+  });
+
+  it('leaves history with no account detail alone', () => {
+    const history = [{ date: '2026-01-01', netWorth: 5 }];
+    expect(withoutHomeEquity(history)).toBe(history);
   });
 });

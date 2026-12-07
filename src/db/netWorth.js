@@ -366,3 +366,23 @@ export async function setOutlookSettings(db, settings) {
   }
   await saveDbToBrowser(db);
 }
+
+// ── Whether the goal and outlooks leave home equity out ──────────────────────────
+const GOAL_EXCLUDES_HOME_KEY = 'net_worth_goal_excludes_home';
+
+export async function getGoalExcludesHome(db) {
+  await bootstrapSchema(db);
+  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(GOAL_EXCLUDES_HOME_KEY));
+  return row?.value === '1';
+}
+
+export async function setGoalExcludesHome(db, exclude) {
+  await bootstrapSchema(db);
+  if (exclude) {
+    await db.exec(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+      binds(GOAL_EXCLUDES_HOME_KEY, '1'),
+    );
+  } else await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(GOAL_EXCLUDES_HOME_KEY));
+  await saveDbToBrowser(db);
+}

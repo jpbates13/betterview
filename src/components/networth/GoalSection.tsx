@@ -2,9 +2,11 @@ import { useCallback, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Target } from 'lucide-react';
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { getNetWorthGoal, getOutlookSettings, setNetWorthGoal, setOutlookSettings } from '../../db/netWorth.js';
+import {
+  getGoalExcludesHome, getNetWorthGoal, getOutlookSettings, setGoalExcludesHome, setNetWorthGoal, setOutlookSettings,
+} from '../../db/netWorth.js';
 import type { OutlookSettings } from '../../db/netWorth.js';
-import { DEFAULT_RETURNS, growthOutlook, trendPerMonth, viewTotals } from '../../db/netWorthSeries.js';
+import { DEFAULT_RETURNS, growthOutlook, trendPerMonth, viewTotals, withoutHomeEquity } from '../../db/netWorthSeries.js';
 import { ErrorNote, Kpi, Section } from '../planning/ui';
 import {
   errorMessage, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass, useDbData, useMutation,
@@ -38,12 +40,29 @@ type Level = typeof LEVELS[number];
 const LEVEL_NAMES: Record<Level, string> = { low: 'Pessimistic', mid: 'Realistic', high: 'Optimistic' };
 
 /** A net worth goal, your recent pace, and where that pace leads. */
-export default function GoalSection({ history }: { history: NetWorthWithOutside[] }) {
-  const load = useCallback(async (db: DbApi) => ({ goal: await getNetWorthGoal(db), settings: await getOutlookSettings(db) }), []);
-  const { data: { goal, settings }, error: loadError } = useDbData(load, {
+export default function GoalSection({ history: allHistory }: { history: NetWorthWithOutside[] }) {
+  const load = useCallback(async (db: DbApi) => ({
+    goal: await getNetWorthGoal(db), settings: await getOutlookSettings(db), excludeHome: await getGoalExcludesHome(db),
+  }), []);
+  const { data: { goal, settings, excludeHome }, error: loadError } = useDbData(load, {
     goal: null as { amount: number; label: string } | null,
     settings: null as OutlookSettings | null,
+    excludeHome: false,
   });
+  // Everything below runs on this series: net worth, or net worth less home equity.
+  const hasHome = useMemo(() => allHistory.some((p) => Math.abs(viewTotals(p).equity) >= 1), [allHistory]);
+  const history = useMemo(
+    () => (excludeHome && hasHome ? withoutHomeEquity(allHistory) : allHistory),
+    [allHistory, excludeHome, hasHome],
+  );
+  const toggleHome = async (exclude: boolean) => {
+    try {
+      await mutate((db) => setGoalExcludesHome(db, exclude));
+    } catch (err) {
+      setError(errorMessage(err, 'Could not change that.'));
+    }
+  };
+  const seriesName = excludeHome && hasHome ? 'Without home' : 'Net worth';
   const returns = settings?.returns ?? DEFAULT_RETURNS;
   const savings = settings?.savings ?? null;
   const [draft, setDraft] = useState<Record<`${Level}${'Return' | 'Saving'}`, string> | null>(null);
@@ -169,6 +188,22 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
         </form>
       )}
 
+      {hasHome && (
+        <div className="flex gap-0.5 mb-3" role="group" aria-label="What the goal counts">
+          {[{ value: false, text: 'All of net worth' }, { value: true, text: 'Without home equity' }].map((o) => (
+            <button
+              key={o.text}
+              type="button"
+              aria-pressed={excludeHome === o.value}
+              onClick={() => toggleHome(o.value)}
+              className={`px-2 py-1 rounded-md text-xs font-medium ${excludeHome === o.value ? 'bg-primary-50 text-primary-600' : 'text-gray-500 hover:bg-gray-100'}`}
+            >
+              {o.text}
+            </button>
+          ))}
+          {excludeHome && <span className="self-center ml-2 text-xs text-gray-500">Home value less the mortgage is left out of the goal, pace and outlooks.</span>}
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
         <Kpi
           label="Pace"
@@ -245,7 +280,7 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
       {rows.length > 1 && (
         <>
           <ul className="flex flex-wrap gap-x-3 gap-y-1 mb-2 text-xs text-gray-600" aria-label="Legend">
-            <li className="flex items-center gap-1"><span className="inline-block h-0.5 w-3" style={{ background: HISTORY_COLOR }} aria-hidden="true" />Net worth</li>
+            <li className="flex items-center gap-1"><span className="inline-block h-0.5 w-3" style={{ background: HISTORY_COLOR }} aria-hidden="true" />{seriesName}</li>
             <li className="flex items-center gap-1"><span className="inline-block w-3 border-t-2 border-dashed" style={{ borderColor: HISTORY_COLOR }} aria-hidden="true" />Realistic</li>
             {spread && <li className="flex items-center gap-1"><span className="inline-block h-2.5 w-3 rounded-sm" style={{ background: RANGE_COLOR, opacity: 0.6 }} aria-hidden="true" />Pessimistic to optimistic</li>}
             {goal && !done && <li className="flex items-center gap-1"><span className="inline-block w-3 border-t-2 border-dashed" style={{ borderColor: GOAL_COLOR }} aria-hidden="true" />Goal</li>}
@@ -272,7 +307,7 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
                 <Tooltip
                   formatter={(value, name) => (Array.isArray(value)
                     ? [`${money(Number(value[0]))} to ${money(Number(value[1]))}`, 'Pessimistic to optimistic']
-                    : [money(Number(value)), name === 'projected' ? 'Realistic' : 'Net worth'])}
+                    : [money(Number(value)), name === 'projected' ? 'Realistic' : seriesName])}
                   labelFormatter={(t) => monthYear(new Date(Number(t)).toISOString().slice(0, 10))}
                 />
                 {spread && <Area dataKey="range" stroke="none" fill={RANGE_COLOR} fillOpacity={0.35} isAnimationActive={false} connectNulls activeDot={false} />}

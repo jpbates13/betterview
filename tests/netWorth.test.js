@@ -4,7 +4,7 @@ import { makeDb } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { daysOld, parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
 import {
-  addOutsideAccounts, balanceOn, getCategoryOverrides, setCategoryOverride, getLoanOrigin, setLoanOrigin, getOutlookSettings, setOutlookSettings, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
+  addOutsideAccounts, balanceOn, getCategoryOverrides, setCategoryOverride, getLoanOrigin, setLoanOrigin, getOutlookSettings, setOutlookSettings, getGoalExcludesHome, setGoalExcludesHome, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
   importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setAccountAddsToNetWorth, setNetWorthPoint,
 } from '../src/db/netWorth.js';
 
@@ -340,6 +340,17 @@ describe('net worth goal', () => {
     await expect(setNetWorthGoal(db, { amount: 'lots' })).rejects.toThrow(/goal amount/);
     await setNetWorthGoal(db, null);
     expect(await getNetWorthGoal(db)).toBeNull();
+  });
+});
+
+describe('goal without home equity', () => {
+  it('remembers the choice', async () => {
+    const db = await freshDb();
+    expect(await getGoalExcludesHome(db)).toBe(false);
+    await setGoalExcludesHome(db, true);
+    expect(await getGoalExcludesHome(db)).toBe(true);
+    await setGoalExcludesHome(db, false);
+    expect(await getGoalExcludesHome(db)).toBe(false);
   });
 });
 
