@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { makeDb } from './testDb.js';
 import {
-  deletePayslip, getMatchRules, getPayslips, matchOn, parsePayslip, payrollByYear, payrollPerMonth, savePayslip, setMatchRules,
+  checkPayslips, deletePayslip, getMatchRules, getPayslips, matchDeposits, matchOn, parsePayslip, parsePayslips,
+  payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules,
 } from '../src/db/payslips.js';
 
 const text = readFileSync(new URL('./fixtures/payslip.txt', import.meta.url), 'utf8');
@@ -18,11 +19,50 @@ describe('parsePayslip', () => {
       hsa: { current: 50, ytd: 650 },
     });
     expect(p.items.map((i) => i.label)).toEqual(['401k BeforeTx', 'HSA', 'Bonus Def 401k', 'Roth 401k']);
+    expect(p).toMatchObject({ net: 1249, balanced: true });
   });
 
   it('copes with tabs and returns null for other text', () => {
     expect(parsePayslip(text.replace(/ (?=[\d,]+\.\d{2})/g, '\t'))?.retirement.ytd).toBe(3350);
     expect(parsePayslip('Net worth $1,000.00')).toBeNull();
+  });
+});
+
+// The fixture moved to another pay date, with year-to-date figures moved on by one paycheck.
+const later = (date, { ytdGross = 28000, ytdRet = 3600 } = {}) => text
+  .replace('19-Jun-2026', date)
+  .replace('Gross Earnings 2,000.00 26,000.00', `Gross Earnings 2,000.00 ${ytdGross.toLocaleString('en-US')}.00`)
+  .replace('401k BeforeTx 200.00 2,600.00', `401k BeforeTx 200.00 ${(ytdRet - 750).toLocaleString('en-US')}.00`)
+  .replace('HSA 50.00 650.00', 'HSA 50.00 700.00');
+
+describe('many payslips at once', () => {
+  it('splits on each first page, keeps two on one date apart and counts what did not read', () => {
+    const all = [later('03-Jul-2026'), text, text, 'Payslip Page: 1 of 1\nnothing here'].join('\n\n');
+    const { payslips, unread } = parsePayslips(all);
+    expect(payslips.map((p) => p.id)).toEqual(['2026-06-19', '2026-06-19#2', '2026-07-03']);
+    expect(unread).toBe(1);
+  });
+
+  it('flags summaries that do not add up and year to date that does not follow', () => {
+    const [a] = parsePayslips(text).payslips;
+    const [b] = parsePayslips(later('03-Jul-2026')).payslips;
+    expect(checkPayslips([a, b])).toEqual([]);
+    const [gap] = parsePayslips(later('17-Jul-2026', { ytdGross: 30000, ytdRet: 3850 })).payslips;
+    expect(checkPayslips([a, gap]).map((i) => i.payDate)).toEqual(['2026-07-17']);
+    expect(checkPayslips([{ ...a, balanced: false }])[0].problem).toMatch(/add up/);
+  });
+
+  it('pairs net pay with a deposit of the same amount within a week', () => {
+    const [a] = parsePayslips(text).payslips;
+    const [b] = parsePayslips(later('03-Jul-2026')).payslips;
+    const deposits = [
+      { id: 1, date: '2026-06-19', amount: 1249 },
+      { id: 2, date: '2026-07-20', amount: 1249 },
+    ];
+    expect(matchDeposits([a, b], deposits)).toEqual({
+      matched: [{ payDate: '2026-06-19', depositId: 1, date: '2026-06-19' }],
+      unmatched: ['2026-07-03'],
+    });
   });
 });
 
@@ -49,6 +89,12 @@ describe('the match and payroll saving', () => {
     ]);
     expect(payrollPerMonth([], rules)).toBeNull();
   });
+
+  it('adds up each calendar month by pay date', () => {
+    const p = parsePayslip(text);
+    expect(payrollByMonth([p, { ...p, payDate: '2026-06-30' }, { ...p, payDate: '2026-07-03' }], rules))
+      .toEqual({ '2026-06': 920, '2026-07': 460 });
+  });
 });
 
 describe('saved payslips and match rules', () => {
@@ -63,6 +109,12 @@ describe('saved payslips and match rules', () => {
     expect(saved[0].gross.current).toBe(2100);
     await deletePayslip(db, '2026-06-19');
     expect(await getPayslips(db)).toEqual([]);
+
+    const { payslips } = parsePayslips([text, text].join('\n'));
+    await savePayslips(db, payslips);
+    expect((await getPayslips(db)).map((s) => s.id)).toEqual(['2026-06-19', '2026-06-19#2']);
+    await deletePayslip(db, '2026-06-19#2');
+    expect((await getPayslips(db)).map((s) => s.id)).toEqual(['2026-06-19']);
 
     await setMatchRules(db, [{ from: '2026-01-01', rate: '100', upTo: '5%', guaranteed: '3' }]);
     expect(await getMatchRules(db)).toEqual([{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3 }]);

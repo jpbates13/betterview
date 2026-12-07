@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Briefcase, ClipboardPaste, Plus, Trash2, X } from 'lucide-react';
 import {
-  deletePayslip, getMatchRules, getPayslips, parsePayslip, payrollByYear, payrollPerMonth, savePayslip, setMatchRules,
+  checkPayslips, deletePayslip, getDeposits, getMatchRules, getPayslips, matchDeposits, parsePayslips, payrollByYear,
+  payrollPerMonth, savePayslips, setMatchRules,
 } from '../../db/payslips.js';
 import type { MatchRule, Payslip } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Section } from '../planning/ui';
@@ -22,14 +23,30 @@ type RuleDraft = { from: string; rate: string; upTo: string; guaranteed: string 
  * pasted payslips, and the employer's match worked out from its rules.
  */
 export default function PayrollSection() {
-  const load = useCallback(async (db: DbApi) => ({ payslips: await getPayslips(db), rules: await getMatchRules(db) }), []);
-  const { data: { payslips, rules }, error: loadError } = useDbData(load, { payslips: [] as Payslip[], rules: [] as MatchRule[] });
+  const load = useCallback(async (db: DbApi) => {
+    const payslips = await getPayslips(db);
+    const deposits = payslips.length
+      ? await getDeposits(db, { start: payslips[0].payDate.slice(0, 10), end: `${payslips[payslips.length - 1].payDate.slice(0, 10)}~` })
+      : [];
+    return { payslips, rules: await getMatchRules(db), deposits: matchDeposits(payslips, deposits) };
+  }, []);
+  const { data: { payslips, rules, deposits }, error: loadError } = useDbData(load, {
+    payslips: [] as Payslip[], rules: [] as MatchRule[], deposits: { matched: [], unmatched: [] } as ReturnType<typeof matchDeposits>,
+  });
   const mutate = useMutation();
   const [error, setError] = useState('');
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState('');
   const [ruleDraft, setRuleDraft] = useState<RuleDraft[] | null>(null);
-  const parsed = useMemo(() => (text.trim() ? parsePayslip(text) : null), [text]);
+  const parsed = useMemo(() => (text.trim() ? parsePayslips(text) : null), [text]);
+  // Checked alongside what's saved (so a gap shows), but only the new payslips are reported.
+  const issues = useMemo(() => {
+    if (!parsed) return [];
+    const incoming = new Set(parsed.payslips.map((p) => p.payDate));
+    const all = [...payslips.filter((p) => !parsed.payslips.some((n) => n.id === p.id)), ...parsed.payslips];
+    return checkPayslips(all).filter((issue) => incoming.has(issue.payDate));
+  }, [parsed, payslips]);
+  const [showAll, setShowAll] = useState(false);
   const perMonth = payrollPerMonth(payslips, rules);
   const years = payrollByYear(payslips, rules);
 
@@ -44,8 +61,8 @@ export default function PayrollSection() {
     }
   };
   const save = async () => {
-    if (!parsed) return;
-    if (await run((db) => savePayslip(db, parsed), 'Could not save the payslip.')) {
+    if (!parsed?.payslips.length) return;
+    if (await run((db) => savePayslips(db, parsed.payslips), 'Could not save the payslips.')) {
       setText('');
       setPasting(false);
     }
@@ -65,7 +82,7 @@ export default function PayrollSection() {
       description="Retirement and HSA money taken out before your pay reaches the bank, plus your employer's match. Your transactions can't see it, so the goal outlooks add it from here."
       action={!pasting && (
         <button type="button" className={primaryButtonClass} onClick={() => setPasting(true)}>
-          <ClipboardPaste className="h-4 w-4" aria-hidden="true" /> Paste a payslip
+          <ClipboardPaste className="h-4 w-4" aria-hidden="true" /> Add payslips
         </button>
       )}
     >
@@ -73,14 +90,24 @@ export default function PayrollSection() {
       {pasting && (
         <div className="mb-4 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-gray-900">Paste a payslip</h3>
+            <h3 className="text-sm font-semibold text-gray-900">Add payslips</h3>
             <button type="button" className={iconButtonClass} onClick={() => { setPasting(false); setText(''); }} aria-label="Close">
               <X className="h-4 w-4" />
             </button>
           </div>
           <p className="text-xs text-gray-500">
-            Open a payslip on your payroll site, select it all, copy and paste it here. The last payslip of each year gives that whole year from its year-to-date column.
+            Paste one payslip copied from your payroll site, or load the payslips.txt that the export script (scripts/payslips-export.js in the repo) downloads from Oracle's Payslips page. With only some payslips, the last one of each year still gives that whole year.
           </p>
+          <input
+            type="file"
+            accept=".txt,text/plain"
+            className="block text-xs text-gray-600"
+            aria-label="Load payslips.txt"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (file) setText(await file.text());
+            }}
+          />
           <textarea
             className={`${inputClass} font-mono text-xs h-40 resize-y`}
             value={text}
@@ -89,30 +116,54 @@ export default function PayrollSection() {
             aria-label="Payslip"
             autoFocus
           />
-          {text.trim() && !parsed && <p className="text-sm text-amber-800">No pay date and gross pay found. Copy the whole payslip.</p>}
-          {parsed && (
-            <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <Kpi label="Paid" value={dateLabel(parsed.payDate)} hint={`${parsed.periods} paychecks a year`} />
-                <Kpi label="Gross" value={money(parsed.gross.current)} hint={`${moneyWhole(parsed.gross.ytd)} this year`} />
-                <Kpi label="Retirement" value={money(parsed.retirement.current)} hint={`${moneyWhole(parsed.retirement.ytd)} this year`} />
-                <Kpi label="HSA" value={money(parsed.hsa.current)} hint={`${moneyWhole(parsed.hsa.ytd)} this year`} />
-              </div>
-              <p className="text-xs text-gray-600">
-                Counted: {parsed.items.length ? parsed.items.map((i) => i.label).join(', ') : 'no retirement or HSA lines found'}.
-                {payslips.some((p) => p.payDate === parsed.payDate) && ' This replaces the payslip already saved for that date.'}
-              </p>
-              <div className="flex justify-end gap-2">
-                <button type="button" className={secondaryButtonClass} onClick={() => { setPasting(false); setText(''); }}>Cancel</button>
-                <button type="button" className={primaryButtonClass} onClick={save}>Save payslip</button>
-              </div>
-            </>
-          )}
+          {text.trim() && parsed && parsed.payslips.length === 0 && <p className="text-sm text-amber-800">No payslips found: no pay date and gross pay. Copy the whole payslip.</p>}
+          {parsed && parsed.payslips.length > 0 && (() => {
+            const first = parsed.payslips[0];
+            const last = parsed.payslips[parsed.payslips.length - 1];
+            const one = parsed.payslips.length === 1;
+            return (
+              <>
+                {one ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <Kpi label="Paid" value={dateLabel(first.payDate)} hint={`${first.periods} paychecks a year`} />
+                    <Kpi label="Gross" value={money(first.gross.current)} hint={`${moneyWhole(first.gross.ytd)} this year`} />
+                    <Kpi label="Retirement" value={money(first.retirement.current)} hint={`${moneyWhole(first.retirement.ytd)} this year`} />
+                    <Kpi label="HSA" value={money(first.hsa.current)} hint={`${moneyWhole(first.hsa.ytd)} this year`} />
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-700">
+                    {parsed.payslips.length} payslips from {dateLabel(first.payDate)} to {dateLabel(last.payDate)}:{' '}
+                    {moneyWhole(parsed.payslips.reduce((sum, p) => sum + p.retirement.current, 0))} to retirement and{' '}
+                    {moneyWhole(parsed.payslips.reduce((sum, p) => sum + p.hsa.current, 0))} to the HSA.
+                  </p>
+                )}
+                {one && (
+                  <p className="text-xs text-gray-600">
+                    Counted: {first.items.length ? first.items.map((i) => i.label).join(', ') : 'no retirement or HSA lines found'}.
+                  </p>
+                )}
+                {parsed.unread > 0 && <p className="text-sm text-amber-800">{parsed.unread} piece{parsed.unread === 1 ? '' : 's'} of the text couldn't be read as a payslip and will be left out.</p>}
+                {issues.length > 0 && (
+                  <div className="text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                    <p className="font-medium">Worth a look:</p>
+                    <ul className="list-disc pl-5">
+                      {issues.slice(0, 8).map((issue) => <li key={`${issue.payDate}${issue.problem}`}>{dateLabel(issue.payDate)}: {issue.problem}</li>)}
+                    </ul>
+                    {issues.length > 8 && <p>And {issues.length - 8} more.</p>}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={() => { setPasting(false); setText(''); }}>Cancel</button>
+                  <button type="button" className={primaryButtonClass} onClick={save}>{one ? 'Save payslip' : `Save ${parsed.payslips.length} payslips`}</button>
+                </div>
+              </>
+            );
+          })()}
         </div>
       )}
 
       {payslips.length === 0 && !pasting ? (
-        <Empty>No payslips yet. Paste your latest one, and the last one of each earlier year for history.</Empty>
+        <Empty>No payslips yet. Load payslips.txt from the export script, or paste one payslip.</Empty>
       ) : perMonth && (
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4">
           <Kpi label="Payroll saving" value={`${moneyWhole(perMonth.total)}/mo`} hint={`From the payslip of ${dateLabel(perMonth.asOf)}`} tone="good" />
@@ -208,19 +259,29 @@ export default function PayrollSection() {
       {payslips.length > 0 && (
         <>
           <h3 className="text-sm font-semibold text-gray-700 mb-1">Saved payslips</h3>
+          {deposits.matched.length + deposits.unmatched.length > 0 && (
+            <p className="text-xs text-gray-500 mb-1">
+              {deposits.matched.length} of {deposits.matched.length + deposits.unmatched.length} paychecks match a deposit of the same net pay in your transactions.
+            </p>
+          )}
           <ul className="divide-y divide-gray-100">
-            {[...payslips].reverse().map((p) => (
-              <li key={p.payDate} className="py-1.5 flex items-center justify-between gap-2 text-sm">
+            {[...payslips].reverse().slice(0, showAll ? undefined : 10).map((p) => (
+              <li key={p.id} className="py-1.5 flex items-center justify-between gap-2 text-sm">
                 <span className="text-gray-900">{dateLabel(p.payDate)}</span>
                 <span className="flex items-center gap-2">
                   <span className="tabular-nums text-gray-600">{money(p.retirement.current + p.hsa.current)} saved of {money(p.gross.current)}</span>
-                  <button type="button" className={dangerIconButtonClass} aria-label={`Delete the payslip from ${p.payDate}`} onClick={() => run((db) => deletePayslip(db, p.payDate), 'Could not delete it.')}>
+                  <button type="button" className={dangerIconButtonClass} aria-label={`Delete the payslip from ${p.payDate}`} onClick={() => run((db) => deletePayslip(db, p.id), 'Could not delete it.')}>
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </span>
               </li>
             ))}
           </ul>
+          {payslips.length > 10 && (
+            <button type="button" className="text-sm text-primary-600 hover:underline mt-2" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? 'Show fewer' : `Show all ${payslips.length}`}
+            </button>
+          )}
         </>
       )}
     </Section>

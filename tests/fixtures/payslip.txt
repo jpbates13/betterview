@@ -16,7 +16,7 @@ Imputed Earnings 1.00 13.00
 Pretax Deductions 300.00 3,900.00
 Employee Tax Deductions 400.00 5,200.00
 After Tax Deductions (Voluntary Deduction) 50.00 650.00
-Net Payment 1,250.00 16,250.00
+Net Payment 1,249.00 16,237.00
 Earnings
 Description Start Date End Date Rate Hours YTD Hrs Amount YTD Amount
 Regular Salary 2,000.00 24,000.00
@@ -42,4 +42,4 @@ FEDERAL_2020 Single 0.00 0.00
 PayslipPage: 2 of 2
 Net Pay Distribution
 Bank Name Branch Number Account Number Payment Amount
-EXAMPLE BANK 000000000 XXXXXXXX0000 1,250.00
+EXAMPLE BANK 000000000 XXXXXXXX0000 1,249.00

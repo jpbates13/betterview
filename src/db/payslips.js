@@ -67,6 +67,8 @@ export function parsePayslip(text) {
 
   let section = '';
   let gross = null;
+  const summary = {};
+  const SUMMARY = { 'imputed earnings': 'imputed', 'pretax deductions': 'pretax', 'employee tax deductions': 'taxes', 'net payment': 'net', 'net pay': 'net' };
   const retirement = { current: 0, ytd: 0 };
   const hsa = { current: 0, ytd: 0 };
   const items = [];
@@ -80,6 +82,10 @@ export function parsePayslip(text) {
     if (!row || !row.label) continue;
     const [current, ytd] = row.numbers.length >= 2 ? row.numbers.slice(-2) : [0, row.numbers[0]];
     if (/^Gross (Earnings|Pay)$/i.test(row.label) && gross === null) gross = { current, ytd };
+    if (section === 'summary') {
+      const key = /^After Tax Deductions/i.test(row.label) ? 'afterTax' : SUMMARY[row.label.toLowerCase()];
+      if (key && summary[key] === undefined) summary[key] = current;
+    }
     const deduction = /deduction/.test(section) || /employer/.test(section);
     if (!deduction) continue;
     const kind = RETIREMENT.test(row.label) ? 'retirement' : HSA.test(row.label) ? 'hsa' : null;
@@ -90,7 +96,67 @@ export function parsePayslip(text) {
     items.push({ label: row.label, kind, current, ytd, employer: /employer/.test(section) });
   }
   if (!payDate || !gross) return null;
-  return { payDate, periodStart, periodEnd, periods: periods ?? 26, salary, gross, retirement, hsa, items };
+  // Net pay should be gross less imputed income, deductions and taxes; null when the
+  // summary isn't there to check.
+  const balanced = summary.net === undefined ? null
+    : Math.abs(gross.current - (summary.imputed ?? 0) - (summary.pretax ?? 0) - (summary.taxes ?? 0) - (summary.afterTax ?? 0) - summary.net) < 0.02;
+  return {
+    payDate, periodStart, periodEnd, periods: periods ?? 26, salary, gross, retirement, hsa,
+    net: summary.net ?? null, balanced, items,
+  };
+}
+
+const PAGE_ONE = /^(?:Payslip\s*)?Page:?\s*1\s+of\s+\d+/i;
+
+/**
+ * Many payslips pasted or loaded at once, split where each one's first page starts.
+ * Returns the ones that read, oldest first, and how many pieces didn't.
+ */
+export function parsePayslips(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const chunks = [];
+  let current = [];
+  for (const line of lines) {
+    if (PAGE_ONE.test(line.trim()) && current.some((l) => l.trim())) {
+      chunks.push(current.join('\n'));
+      current = [];
+    }
+    current.push(line);
+  }
+  if (current.some((l) => l.trim())) chunks.push(current.join('\n'));
+  const byDate = new Map();
+  let unread = 0;
+  for (const chunk of chunks) {
+    const slip = parsePayslip(chunk);
+    if (!slip) unread += 1;
+    else {
+      // Two runs on one date (a bonus and a regular check): keep them apart.
+      let key = slip.payDate;
+      for (let n = 2; byDate.has(key); n += 1) key = `${slip.payDate}#${n}`;
+      byDate.set(key, { ...slip, id: key });
+    }
+  }
+  return { payslips: [...byDate.values()].sort((a, b) => a.id.localeCompare(b.id)), unread };
+}
+
+/**
+ * Problems worth a look in a run of payslips: one whose summary doesn't add up, and one
+ * whose year-to-date figures don't follow from the payslip before it (a missing payslip,
+ * or a misread number).
+ */
+export function checkPayslips(payslips) {
+  const sorted = [...payslips].sort((a, b) => (a.id ?? a.payDate).localeCompare(b.id ?? b.payDate));
+  const issues = [];
+  let previous = null;
+  for (const p of sorted) {
+    if (p.balanced === false) issues.push({ payDate: p.payDate, problem: "Its summary doesn't add up to the net payment." });
+    if (previous && previous.payDate.slice(0, 4) === p.payDate.slice(0, 4)) {
+      const off = ['gross', 'retirement', 'hsa'].filter((k) => Math.abs(previous[k].ytd + p[k].current - p[k].ytd) >= 0.02);
+      if (off.length) issues.push({ payDate: p.payDate, problem: `Year to date ${off.join(', ')} doesn't follow from the payslip before it; one may be missing.` });
+    }
+    previous = p;
+  }
+  return issues;
 }
 
 // ── Saved payslips and the employer match ───────────────────────────────────────
@@ -121,19 +187,29 @@ const writeJson = async (db, key, value) => {
 /** Saved payslips, oldest first. */
 export async function getPayslips(db) {
   const list = await readJson(db, PAYSLIPS_KEY, []);
-  return Array.isArray(list) ? list.filter((p) => p?.payDate && p?.gross).sort((a, b) => a.payDate.localeCompare(b.payDate)) : [];
+  return Array.isArray(list)
+    ? list.filter((p) => p?.payDate && p?.gross).map((p) => ({ ...p, id: p.id ?? p.payDate })).sort((a, b) => a.id.localeCompare(b.id))
+    : [];
 }
 
-/** Saves a parsed payslip, replacing one with the same pay date. */
-export async function savePayslip(db, payslip) {
-  if (!payslip?.payDate || !payslip?.gross) throw new Error('That payslip has no pay date or gross pay.');
-  const list = (await getPayslips(db)).filter((p) => p.payDate !== payslip.payDate);
-  const { payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa } = payslip;
-  await writeJson(db, PAYSLIPS_KEY, [...list, { payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa }]);
+const stored = ({ id, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net = null }) => ({
+  id: id ?? payDate, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net,
+});
+
+/** Saves parsed payslips, each replacing one with the same id (its pay date, or date#n). */
+export async function savePayslips(db, payslips) {
+  if (!payslips.length) return;
+  if (payslips.some((p) => !p?.payDate || !p?.gross)) throw new Error('A payslip has no pay date or gross pay.');
+  const incoming = payslips.map(stored);
+  const ids = new Set(incoming.map((p) => p.id));
+  const kept = (await getPayslips(db)).filter((p) => !ids.has(p.id));
+  await writeJson(db, PAYSLIPS_KEY, [...kept, ...incoming]);
 }
 
-export async function deletePayslip(db, payDate) {
-  const list = (await getPayslips(db)).filter((p) => p.payDate !== payDate);
+export const savePayslip = (db, payslip) => savePayslips(db, [payslip]);
+
+export async function deletePayslip(db, id) {
+  const list = (await getPayslips(db)).filter((p) => p.id !== id);
   await writeJson(db, PAYSLIPS_KEY, list.length ? list : null);
 }
 
@@ -175,7 +251,8 @@ export function matchOn(rules, date, pay, contributed) {
  * and the match on that paycheck, at its pay frequency. Null without a payslip.
  */
 export function payrollPerMonth(payslips, rules) {
-  const latest = payslips[payslips.length - 1];
+  // The latest regular paycheck (an off-cycle bonus run would skew a monthly rate).
+  const latest = [...payslips].reverse().find((p) => p.retirement.current > 0 || p.hsa.current > 0) ?? payslips[payslips.length - 1];
   if (!latest) return null;
   const perMonth = (latest.periods ?? 26) / 12;
   const match = matchOn(rules, latest.payDate, latest.gross.current, latest.retirement.current);
@@ -208,4 +285,42 @@ export function payrollByYear(payslips, rules) {
       total: round2(p.retirement.ytd + p.hsa.ytd + match),
     };
   });
+}
+
+/** What payroll saved in each calendar month (retirement, HSA and match), by pay date. */
+export function payrollByMonth(payslips, rules) {
+  const months = {};
+  for (const p of payslips) {
+    const month = p.payDate.slice(0, 7);
+    const match = matchOn(rules, p.payDate, p.gross.current, p.retirement.current);
+    months[month] = round2((months[month] ?? 0) + p.retirement.current + p.hsa.current + match);
+  }
+  return months;
+}
+
+/**
+ * Pairs each payslip's net pay with a deposit of the same amount in your transactions
+ * within a week of the pay date. Returns the pairs and the payslips with none.
+ */
+export function matchDeposits(payslips, deposits) {
+  const used = new Set();
+  const day = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+  const matched = [];
+  const unmatched = [];
+  for (const p of payslips) {
+    if (!(p.net > 0)) continue;
+    const hit = deposits.find((d) => !used.has(d.id) && Math.abs(d.amount - p.net) < 0.01 && Math.abs(day(d.date) - day(p.payDate)) <= 7);
+    if (hit) {
+      used.add(hit.id);
+      matched.push({ payDate: p.payDate, depositId: hit.id, date: hit.date });
+    } else unmatched.push(p.payDate);
+  }
+  return { matched, unmatched };
+}
+
+/** Deposits in your transactions that could be paychecks: credits over $100 in a date range. */
+export async function getDeposits(db, { start, end }) {
+  await bootstrapSchema(db);
+  const rows = await queryRows(db, 'SELECT id, date, amount FROM transactions WHERE amount > 100 AND date BETWEEN ? AND ?;', binds(start, end));
+  return rows.map((r) => ({ id: Number(r.id), date: r.date, amount: Number(r.amount) }));
 }
