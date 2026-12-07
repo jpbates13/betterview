@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -202,5 +202,38 @@ describe('applyCategoryOverrides', () => {
     const { bands, rows } = categorySeries(history.map((p) => applyCategoryOverrides(p, overrides)));
     expect(bands.map((b) => b.key)).not.toContain('Cash equivalents');
     expect(rows.map((r) => r.Investments)).toEqual([6000, 6300]);
+  });
+});
+
+describe('loanSchedule', () => {
+  // 300,000 at 6% over 30 years: 1,798.65 a month.
+  const r = 0.005;
+  const pay = (300000 * r) / (1 - (1 + r) ** -360);
+  const onTrack = 300000 * (1 + r) ** 60 - (pay * ((1 + r) ** 60 - 1)) / r;
+
+  it('finds the term and payment of a loan paid on schedule', () => {
+    const s = loanSchedule({ originDate: '2020-01-01', amount: 300000, ratePct: 6, asOf: '2025-01-01', balance: onTrack });
+    expect(s).toMatchObject({ termMonths: 360, payment: 1798.65, payoffDate: '2050-01-01', monthsAhead: 0 });
+    expect(Math.abs(s.ahead)).toBeLessThan(1);
+    expect(s.points[0]).toEqual({ date: '2020-01-01', value: 300000 });
+    expect(s.points.at(-1).value).toBeLessThan(1);
+  });
+
+  it('shows how far ahead extra principal puts you', () => {
+    const s = loanSchedule({ originDate: '2020-01-01', amount: 300000, ratePct: 6, asOf: '2025-01-01', balance: onTrack - 20000 });
+    expect(s.termMonths).toBe(360);
+    expect(s.ahead).toBeCloseTo(20000, 0);
+    expect(s.monthsAhead).toBeGreaterThan(24);
+  });
+
+  it('uses the term you give instead of guessing', () => {
+    const s = loanSchedule({ originDate: '2020-01-01', amount: 300000, ratePct: 6, asOf: '2025-01-01', balance: onTrack, termMonths: 180 });
+    expect(s).toMatchObject({ termMonths: 180, guessed: false, payoffDate: '2035-01-01', monthsAhead: 0 });
+    expect(s.ahead).toBeLessThan(-50000);
+  });
+
+  it('gives up without a month of history or with a balance that grew', () => {
+    expect(loanSchedule({ originDate: '2025-01-01', amount: 300000, ratePct: 6, asOf: '2025-01-15', balance: 299000 })).toBeNull();
+    expect(loanSchedule({ originDate: '2020-01-01', amount: 300000, ratePct: 6, asOf: '2025-01-01', balance: 500000 })).toBeNull();
   });
 });

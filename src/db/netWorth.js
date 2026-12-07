@@ -285,3 +285,42 @@ export async function setCategoryOverride(db, key, category) {
   }
   await saveDbToBrowser(db);
 }
+
+// ── Where the loan started, for reference ────────────────────────────────────
+const LOAN_ORIGIN_KEY = 'net_worth_loan_origin';
+
+/** The loan's start date, original balance and term in years ({ date, amount, termYears|null }), or null. */
+export async function getLoanOrigin(db) {
+  await bootstrapSchema(db);
+  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(LOAN_ORIGIN_KEY));
+  try {
+    const origin = row ? JSON.parse(row.value) : null;
+    return origin && ISO_DATE.test(origin.date) && Number.isFinite(origin.amount) && origin.amount > 0
+      ? { date: origin.date, amount: origin.amount, termYears: Number(origin.termYears) > 0 ? Number(origin.termYears) : null }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves the start date, original balance and optional term; null, or date and balance blank, clears them. */
+export async function setLoanOrigin(db, origin) {
+  await bootstrapSchema(db);
+  const date = String(origin?.date ?? '').trim();
+  const rawAmount = String(origin?.amount ?? '').trim();
+  if (!origin || (!date && !rawAmount)) {
+    await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(LOAN_ORIGIN_KEY));
+  } else {
+    const amount = Math.abs(toNumber(rawAmount.replace(/[$,\s]/g, ''), NaN));
+    if (!ISO_DATE.test(date)) throw new Error('Enter the date the loan started.');
+    if (!(amount > 0)) throw new Error('Enter the original loan balance.');
+    const rawTerm = String(origin.termYears ?? '').trim();
+    const termYears = rawTerm === '' ? null : Number(rawTerm);
+    if (termYears !== null && !(Number.isInteger(termYears) && termYears > 0 && termYears <= 50)) throw new Error('Enter the term in whole years, like 30.');
+    await db.exec(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+      binds(LOAN_ORIGIN_KEY, JSON.stringify({ date, amount: round2(amount), termYears })),
+    );
+  }
+  await saveDbToBrowser(db);
+}

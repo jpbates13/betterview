@@ -322,6 +322,49 @@ export function amortize({ from, balance, ratePct, principalPerMonth, months = 6
   return { points, reached: null, payment: round2(payment) };
 }
 
+const USUAL_TERMS = [36, 48, 60, 72, 84, 120, 180, 240, 360];
+const monthsFrom = (from, to) => {
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  return (ty - fy) * 12 + (tm - fm) + (td >= fd ? 0 : -1);
+};
+
+/**
+ * The loan's original schedule, worked out from where it started and where it is now.
+ * Without `termMonths`, the term is guessed as the shortest usual one (3 to 30 years) that
+ * fits; extra principal only shortens a loan, so a fit below a usual term means you're ahead of it.
+ * Returns null when there isn't a month of history or the numbers can't be a loan.
+ */
+export function loanSchedule({ originDate, amount, ratePct, asOf, balance, termMonths: givenTerm = null }) {
+  const r = ratePct / 1200;
+  const k = monthsFrom(originDate, asOf);
+  if (!(r > 0) || !(amount > 0) || k < 1 || !(balance >= 0) || balance >= amount * (1 + r) ** k) return null;
+  const growth = (1 + r) ** k;
+  // The level payment that would bring the original balance down to today's in k months.
+  const paidSoFar = ((amount * growth - balance) * r) / (growth - 1);
+  const fitted = paidSoFar > amount * r ? -Math.log(1 - (amount * r) / paidSoFar) / Math.log(1 + r) : Infinity;
+  const termMonths = givenTerm || (USUAL_TERMS.find((t) => t >= fitted - 6) ?? null);
+  if (termMonths === null) return null;
+  const payment = (amount * r) / (1 - (1 + r) ** -termMonths);
+  const balanceAt = (m) => Math.max(0, amount * (1 + r) ** m - (payment * ((1 + r) ** m - 1)) / r);
+  const scheduled = balanceAt(k);
+  // Where on the schedule today's balance sits, in months.
+  const onSchedule = balance <= 0 ? termMonths
+    : Math.log((payment / r - balance) / (payment / r - amount)) / Math.log(1 + r);
+  const points = [];
+  for (let m = 0; m <= termMonths; m += 3) points.push({ date: addMonths(originDate, m), value: round2(balanceAt(m)) });
+  return {
+    termMonths,
+    guessed: !givenTerm,
+    payment: round2(payment),
+    scheduledBalance: round2(scheduled),
+    ahead: round2(scheduled - balance),
+    monthsAhead: Math.max(0, Math.round(onSchedule - k)),
+    payoffDate: addMonths(originDate, termMonths),
+    points,
+  };
+}
+
 // ── Category overrides ─────────────────────────────────────────────────────────
 /** The categories an account can be moved to, by group. */
 export const CATEGORY_CHOICES = {

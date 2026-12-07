@@ -49,3 +49,13 @@ export function amortize(options: { from: string; balance: number; ratePct: numb
 };
 export const CATEGORY_CHOICES: { asset: string[]; liability: string[] };
 export function applyCategoryOverrides<T extends { accounts?: NetWorthAccount[]; categories?: NetWorthCategory[] }>(point: T, overrides: Record<string, string> | null | undefined): T;
+export function loanSchedule(options: { originDate: string; amount: number; ratePct: number; asOf: string; balance: number; termMonths?: number | null }): {
+  termMonths: number;
+  guessed: boolean;
+  payment: number;
+  scheduledBalance: number;
+  ahead: number;
+  monthsAhead: number;
+  payoffDate: string;
+  points: { date: string; value: number }[];
+} | null;
