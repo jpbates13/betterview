@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { FormEvent } from 'react';
 import { ClipboardPaste, LineChart as LineChartIcon, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
@@ -31,8 +32,18 @@ import ChangeBreakdown from './ChangeBreakdown';
 import SavingsGrowthSection from './SavingsGrowthSection';
 import GoalSection from './GoalSection';
 import LoanPayoffSection from './LoanPayoffSection';
+import AccountBalancesSection from './AccountBalancesSection';
 
 type Panel = 'fidelity' | 'history' | 'figure' | null;
+
+const TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'accounts', label: 'Accounts' },
+  { key: 'savings', label: 'Savings' },
+  { key: 'plan', label: 'Goal & loans' },
+  { key: 'figures', label: 'Recorded figures' },
+] as const;
+type Tab = typeof TABS[number]['key'];
 
 const textareaClass = `${inputClass} font-mono text-xs h-40 resize-y`;
 
@@ -185,6 +196,16 @@ export default function NetWorthHistorySection() {
     }
   };
 
+  // The open tab lives in the address (?view=), so a reload or a link keeps it.
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = TABS.some((t) => t.key === params.get('view')) ? params.get('view') as Tab : 'overview';
+  const openTab = (key: Tab) => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (key === 'overview') next.delete('view');
+    else next.set('view', key);
+    return next;
+  }, { replace: true });
+
   const latest = history[history.length - 1];
   const newestFirst = [...history].reverse();
   const visible = showAll ? newestFirst : newestFirst.slice(0, 10);
@@ -203,7 +224,7 @@ export default function NetWorthHistorySection() {
     <>
       <Section
         icon={LineChartIcon}
-        title="Net worth history"
+        title="Summary"
         description="Paste Fidelity Full View's Net worth page to record a dated snapshot, or backfill older totals."
         action={(
           <>
@@ -403,9 +424,112 @@ export default function NetWorthHistorySection() {
               <ChangeKpi history={history} days={365} label="Last 12 months" />
             </div>
 
-            <NetWorthChart history={history} />
+          </>
+        )}
+      </Section>
 
-            <h3 className="text-sm font-semibold text-gray-700 mb-1">Recorded figures</h3>
+      {history.length > 0 && (
+        <div className="flex gap-1 overflow-x-auto border-b border-gray-200 -mb-2" role="tablist" aria-label="Net worth views">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              onClick={() => openTab(t.key)}
+              className={`shrink-0 px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === t.key ? 'border-primary-600 text-primary-600' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {history.length > 0 && tab === 'overview' && (
+        <>
+          <Section title="Over time" description="Net worth by date. Pick a range, drag the bar under the chart to zoom, or switch to a breakdown.">
+            <NetWorthChart history={history} />
+          </Section>
+          {history.filter((p) => p.source === 'fidelity').length > 1 && (
+            <Section
+              title="What changed"
+              description="How each category and account moved between two Fidelity snapshots."
+            >
+              <ChangeBreakdown history={history} />
+            </Section>
+          )}
+        </>
+      )}
+
+      {(history.length === 0 || tab === 'accounts') && (
+        <>
+          {latestSnapshot && (
+            <Section
+              title="Accounts"
+              description={`From the Fidelity snapshot of ${dateLabel(latestSnapshot.date)}${previousSnapshot ? `, with changes since ${dateLabel(previousSnapshot.date)}` : ''}. Click an account to see its history.`}
+            >
+              <AccountBreakdown
+                categories={latestSnapshot.categories}
+                accounts={latestSnapshot.accounts}
+                previous={previousSnapshot?.accounts}
+                assets={latestSnapshot.assets}
+                liabilities={latestSnapshot.liabilities}
+                history={history}
+                onRecategorize={recategorize}
+              />
+              {latestSnapshot.accounts
+                .filter((a) => a.balance !== null && Object.keys(latestSnapshot.outsideByAccount).some((n) => n.trim().toLowerCase() === a.name.trim().toLowerCase()))
+                .map((a) => (
+                  <p key={a.name} className="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                    {a.name} has a balance in this snapshot and is also added from "Accounts outside Fidelity", so it counts twice. Turn off "Add to net worth" for it below.
+                  </p>
+                ))}
+              {Object.keys(latestSnapshot.outsideByAccount).length > 0 && (
+                <div className="mt-4 min-w-0">
+                  <div className="flex items-baseline justify-between border-b border-gray-200 pb-1 mb-1">
+                    <h4 className="text-sm font-semibold text-gray-900">Accounts outside Fidelity</h4>
+                    <span className="tabular-nums text-sm font-semibold text-gray-900">{money(latestSnapshot.outside)}</span>
+                  </div>
+                  <ul className="divide-y divide-gray-100">
+                    {Object.entries(latestSnapshot.outsideByAccount).map(([name, value]) => (
+                      <li key={name} className="py-1.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm text-gray-900 truncate">{name}</p>
+                          <label className="flex items-center gap-2 text-xs text-gray-500">
+                            <span className="sr-only">Category for {name}</span>
+                            <select
+                              className="rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-xs text-gray-700"
+                              value={overrides[outsideKey(name)] ?? 'Outside Fidelity'}
+                              onChange={(e) => recategorize(outsideKey(name), e.target.value === 'Outside Fidelity' ? null : e.target.value)}
+                            >
+                              <option value="Outside Fidelity">Outside Fidelity</option>
+                              {CATEGORY_CHOICES[value < 0 ? 'liability' : 'asset'].map((c) => <option key={c} value={c}>{c}</option>)}
+                            </select>
+                          </label>
+                        </div>
+                        <p className={`tabular-nums text-sm ${value < 0 ? 'text-red-700' : 'text-gray-900'}`}>{money(value)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </Section>
+          )}
+          <AccountBalancesSection />
+        </>
+      )}
+
+      {history.length > 0 && tab === 'savings' && <SavingsGrowthSection history={history} />}
+
+      {history.length > 0 && tab === 'plan' && (
+        <>
+          <GoalSection history={history} />
+          <LoanPayoffSection history={history} />
+        </>
+      )}
+
+      {history.length > 0 && tab === 'figures' && (
+        <Section title="Recorded figures" description="Every snapshot and figure, newest first.">
             <ul className="divide-y divide-gray-100">
               {visible.map((point) => (
                 <li key={point.id} className="py-2 flex items-center justify-between gap-2">
@@ -441,75 +565,6 @@ export default function NetWorthHistorySection() {
                 {showAll ? 'Show fewer' : `Show all ${history.length}`}
               </button>
             )}
-          </>
-        )}
-      </Section>
-
-      {history.filter((p) => p.source === 'fidelity').length > 1 && (
-        <Section
-          title="What changed"
-          description="How each category and account moved between two Fidelity snapshots."
-        >
-          <ChangeBreakdown history={history} />
-        </Section>
-      )}
-
-      <SavingsGrowthSection history={history} />
-
-      <GoalSection history={history} />
-
-      <LoanPayoffSection history={history} />
-
-      {latestSnapshot && (
-        <Section
-          title="Accounts"
-          description={`From the Fidelity snapshot of ${dateLabel(latestSnapshot.date)}${previousSnapshot ? `, with changes since ${dateLabel(previousSnapshot.date)}` : ''}. Click an account to see its history.`}
-        >
-          <AccountBreakdown
-            categories={latestSnapshot.categories}
-            accounts={latestSnapshot.accounts}
-            previous={previousSnapshot?.accounts}
-            assets={latestSnapshot.assets}
-            liabilities={latestSnapshot.liabilities}
-            history={history}
-            onRecategorize={recategorize}
-          />
-          {latestSnapshot.accounts
-            .filter((a) => a.balance !== null && Object.keys(latestSnapshot.outsideByAccount).some((n) => n.trim().toLowerCase() === a.name.trim().toLowerCase()))
-            .map((a) => (
-              <p key={a.name} className="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                {a.name} has a balance in this snapshot and is also added from "Accounts outside Fidelity", so it counts twice. Turn off "Add to net worth" for it below.
-              </p>
-            ))}
-          {Object.keys(latestSnapshot.outsideByAccount).length > 0 && (
-            <div className="mt-4 min-w-0">
-              <div className="flex items-baseline justify-between border-b border-gray-200 pb-1 mb-1">
-                <h4 className="text-sm font-semibold text-gray-900">Accounts outside Fidelity</h4>
-                <span className="tabular-nums text-sm font-semibold text-gray-900">{money(latestSnapshot.outside)}</span>
-              </div>
-              <ul className="divide-y divide-gray-100">
-                {Object.entries(latestSnapshot.outsideByAccount).map(([name, value]) => (
-                  <li key={name} className="py-1.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm text-gray-900 truncate">{name}</p>
-                      <label className="flex items-center gap-2 text-xs text-gray-500">
-                        <span className="sr-only">Category for {name}</span>
-                        <select
-                          className="rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-xs text-gray-700"
-                          value={overrides[outsideKey(name)] ?? 'Outside Fidelity'}
-                          onChange={(e) => recategorize(outsideKey(name), e.target.value === 'Outside Fidelity' ? null : e.target.value)}
-                        >
-                          <option value="Outside Fidelity">Outside Fidelity</option>
-                          {CATEGORY_CHOICES[value < 0 ? 'liability' : 'asset'].map((c) => <option key={c} value={c}>{c}</option>)}
-                        </select>
-                      </label>
-                    </div>
-                    <p className={`tabular-nums text-sm ${value < 0 ? 'text-red-700' : 'text-gray-900'}`}>{money(value)}</p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </Section>
       )}
     </>

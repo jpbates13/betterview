@@ -158,6 +158,25 @@ export function viewTotals(point) {
   return { liquid: round2(liquid), equity: round2(equity), invested: round2(invested) };
 }
 
+/**
+ * Net worth with home equity (real estate less loans) taken out of every point. Snapshots
+ * with account detail use their own; points between them a straight line from the ones
+ * around them, and points before the first or after the last the nearest one's. With no
+ * account detail anywhere, nothing can be taken out and the history comes back as is.
+ */
+export function withoutHomeEquity(history) {
+  const known = history
+    .filter((p) => p.accounts?.length || Object.keys(p.outsideByAccount ?? {}).length)
+    .map((p) => ({ date: p.date, netWorth: viewTotals(p).equity }));
+  if (known.length === 0) return history;
+  return history.map((p) => {
+    const equity = p.date <= known[0].date ? known[0].netWorth
+      : p.date >= known[known.length - 1].date ? known[known.length - 1].netWorth
+        : valueOn(known, p.date);
+    return { ...p, netWorth: round2(p.netWorth - equity) };
+  });
+}
+
 // ── Month by month ───────────────────────────────────────────────────────────
 
 const dayNumber = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;

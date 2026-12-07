@@ -34,3 +34,5 @@ export type Levels<T> = { low: T; mid: T; high: T };
 export interface OutlookSettings { returns: Levels<number>; savings: Levels<number | null> }
 export function getOutlookSettings(db: DbApi): Promise<OutlookSettings | null>;
 export function setOutlookSettings(db: DbApi, settings: { returns: Levels<number | string>; savings?: Levels<number | string | null> } | null): Promise<void>;
+export function getGoalExcludesHome(db: DbApi): Promise<boolean>;
+export function setGoalExcludesHome(db: DbApi, exclude: boolean): Promise<void>;
