@@ -4,7 +4,7 @@ import { makeDb } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
 import {
-  addOutsideAccounts, balanceOn, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
+  addOutsideAccounts, balanceOn, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
   importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setAccountAddsToNetWorth, setNetWorthPoint,
 } from '../src/db/netWorth.js';
 
@@ -328,5 +328,17 @@ describe('accounts outside Fidelity', () => {
     await setAccountAddsToNetWorth(db, 'Pension', false);
     [pension] = await getOutsideAccounts(db);
     expect(pension.include).toBe(false);
+  });
+});
+
+describe('net worth goal', () => {
+  it('saves, reads and clears the goal', async () => {
+    const db = await freshDb();
+    expect(await getNetWorthGoal(db)).toBeNull();
+    await setNetWorthGoal(db, { amount: '$500,000', label: 'Half a million' });
+    expect(await getNetWorthGoal(db)).toEqual({ amount: 500000, label: 'Half a million' });
+    await expect(setNetWorthGoal(db, { amount: 'lots' })).rejects.toThrow(/goal amount/);
+    await setNetWorthGoal(db, null);
+    expect(await getNetWorthGoal(db)).toBeNull();
   });
 });

@@ -36,3 +36,14 @@ export interface YearSummary {
   saved: number | null; growth: number | null; monthsCovered: number; best: MonthChange; worst: MonthChange;
 }
 export function yearSummaries(history: ReadonlyArray<{ date: string; netWorth: number }>, savedByMonth?: Record<string, number>): YearSummary[];
+export function trendPerMonth(points: ReadonlyArray<{ date: string; value: number }>, months?: number): number | null;
+export function project(options: { from: string; value: number; perMonth: number; target?: number | null; months?: number }): {
+  points: { date: string; value: number }[];
+  reached: string | null;
+};
+export function loanSeries(history: ReadonlyArray<AnyPoint>): { date: string; value: number; accounts: { name: string; owed: number }[] }[];
+export function amortize(options: { from: string; balance: number; ratePct: number; principalPerMonth: number; months?: number }): {
+  points: { date: string; value: number }[];
+  reached: string | null;
+  payment: number;
+};

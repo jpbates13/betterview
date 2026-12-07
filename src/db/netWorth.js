@@ -200,3 +200,58 @@ export function addOutsideAccounts(history, accounts) {
     return { ...point, recorded: point.netWorth, outside: round2(outside), outsideByAccount, netWorth: round2(point.netWorth + outside) };
   });
 }
+
+// ── Goal ────────────────────────────────────────────────────────────────────
+const GOAL_KEY = 'net_worth_goal';
+
+/** The net worth goal ({ amount, label }), or null when none is set. */
+export async function getNetWorthGoal(db) {
+  await bootstrapSchema(db);
+  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(GOAL_KEY));
+  try {
+    const goal = row ? JSON.parse(row.value) : null;
+    return goal && Number.isFinite(goal.amount) ? { amount: goal.amount, label: String(goal.label ?? '') } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves the goal; null (or no amount) clears it. */
+export async function setNetWorthGoal(db, goal) {
+  await bootstrapSchema(db);
+  const amount = toNumber(typeof goal?.amount === 'string' ? goal.amount.replace(/[$,\s]/g, '') : goal?.amount, NaN);
+  if (goal && !Number.isFinite(amount)) throw new Error('Enter the goal amount.');
+  if (!goal) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(GOAL_KEY));
+  else {
+    await db.exec(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+      binds(GOAL_KEY, JSON.stringify({ amount: round2(amount), label: String(goal.label ?? '').trim() })),
+    );
+  }
+  await saveDbToBrowser(db);
+}
+
+// ── Loan interest rate, for the payoff estimate ───────────────────────────────
+const LOAN_RATE_KEY = 'net_worth_loan_rate';
+
+export async function getLoanRate(db) {
+  await bootstrapSchema(db);
+  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(LOAN_RATE_KEY));
+  const rate = row ? Number(row.value) : NaN;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+/** Saves the loan's annual interest rate in percent; null or blank clears it. */
+export async function setLoanRate(db, rate) {
+  await bootstrapSchema(db);
+  const value = rate === null || String(rate).trim() === '' ? null : Number(String(rate).replace(/[%\s]/g, ''));
+  if (value !== null && !(Number.isFinite(value) && value > 0 && value < 30)) throw new Error('Enter the rate as a percent, like 6.25.');
+  if (value === null) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(LOAN_RATE_KEY));
+  else {
+    await db.exec(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+      binds(LOAN_RATE_KEY, String(value)),
+    );
+  }
+  await saveDbToBrowser(db);
+}

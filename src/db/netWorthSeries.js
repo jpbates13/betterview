@@ -230,3 +230,94 @@ export function yearSummaries(history, savedByMonth = {}) {
     };
   }).sort((a, b) => b.year - a.year);
 }
+
+// ── Trends, goals and loans ──────────────────────────────────────────────────
+
+const addMonths = (iso, months) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * The straight-line pace of a series over its last `months` months, in dollars per month
+ * (least squares through the recorded points, so one odd figure doesn't swing it).
+ */
+export function trendPerMonth(points, months = 12) {
+  if (points.length < 2) return null;
+  const end = points[points.length - 1].date;
+  const start = addMonths(end, -months);
+  const recent = points.filter((p) => p.date >= start);
+  if (recent.length < 2) return null;
+  const xs = recent.map((p) => dayNumber(p.date) / 30.4375);
+  const ys = recent.map((p) => p.value);
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  let num = 0;
+  let den = 0;
+  xs.forEach((x, i) => {
+    num += (x - mx) * (ys[i] - my);
+    den += (x - mx) ** 2;
+  });
+  return den === 0 ? null : round2(num / den);
+}
+
+/**
+ * Where a value at `from` gets to at `perMonth` a month: monthly points up to `months`
+ * ahead, and the date it first reaches `target` (null when it never does in that time).
+ */
+export function project({ from, value, perMonth, target = null, months = 120 }) {
+  const points = [];
+  // Only a pace that heads toward the target can reach it.
+  const heading = target !== null && perMonth !== 0 && Math.sign(target - value) === Math.sign(perMonth);
+  for (let m = 1; m <= months; m += 1) {
+    const v = round2(value + perMonth * m);
+    points.push({ date: addMonths(from, m), value: v });
+    if (heading && (perMonth > 0 ? v >= target : v <= target)) {
+      return { points, reached: addMonths(from, Math.ceil((target - value) / perMonth)) };
+    }
+  }
+  return { points, reached: null };
+}
+
+const LOAN = /mortgage|loan|heloc/i;
+
+/** What's owed on loans (mortgage and the like) on each snapshot, as a positive number. */
+export function loanSeries(history) {
+  const points = [];
+  for (const p of history) {
+    if (p.source !== 'fidelity') continue;
+    const loans = (p.accounts ?? []).filter((a) => a.balance !== null && a.group === 'liability'
+      && (bandOf(a.group, a.category) === 'Loans' || LOAN.test(a.type)));
+    if (loans.length === 0) continue;
+    points.push({
+      date: p.date,
+      value: round2(-loans.reduce((s, a) => s + a.balance, 0)),
+      accounts: loans.map((a) => ({ name: a.name, owed: -a.balance })),
+    });
+  }
+  return points;
+}
+
+/**
+ * A loan paid down on schedule: the payment that gives today's principal paydown at this
+ * interest rate, applied month by month until the balance is gone.
+ */
+export function amortize({ from, balance, ratePct, principalPerMonth, months = 600 }) {
+  const r = ratePct / 1200;
+  const payment = principalPerMonth + balance * r;
+  const points = [];
+  let owed = balance;
+  if (payment <= balance * r) return { points, reached: null, payment: round2(payment) };
+  for (let m = 1; m <= months; m += 1) {
+    owed = owed * (1 + r) - payment;
+    const date = addMonths(from, m);
+    points.push({ date, value: round2(Math.max(0, owed)) });
+    if (owed < 1) return { points, reached: date, payment: round2(payment) }; // under a dollar is rounding
+  }
+  return { points, reached: null, payment: round2(payment) };
+}

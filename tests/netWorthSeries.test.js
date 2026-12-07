@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountSeries, bandTotals, categorySeries, changeBetween, monthlyChanges, rangeStart, valueOn, viewTotals, yearSummaries,
+  accountSeries, amortize, bandTotals, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
 const acct = (category, name, balance, group = 'asset') => ({ group, category, name, balance, type: '', mask: '', updated: '', institution: 'Bank' });
@@ -131,5 +132,42 @@ describe('net worth views and months', () => {
     expect(y2026.best.month).toBe('2026-02');
     expect(y2026.worst.month).toBe('2026-01');
     expect(y2025).toMatchObject({ year: 2025, start: 1000, end: 1500, change: 500, changePct: 0.5 });
+  });
+});
+
+describe('trends, goals and loans', () => {
+  it('finds the pace of the last year by least squares', () => {
+    const points = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => ({
+      date: new Date(Date.UTC(2025, m, 1)).toISOString().slice(0, 10), value: 1000 + m * 500 + (m === 6 ? 2000 : 0),
+    }));
+    const pace = trendPerMonth(points);
+    expect(pace).toBeGreaterThan(480);
+    expect(pace).toBeLessThan(520);
+    expect(trendPerMonth(points.slice(0, 1))).toBeNull();
+  });
+
+  it('projects forward and finds when a target is reached', () => {
+    const { reached, points } = project({ from: '2026-01-31', value: 1000, perMonth: 250, target: 2000 });
+    expect(reached).toBe('2026-05-31');
+    expect(points.at(-1)).toEqual({ date: '2026-05-31', value: 2000 });
+    expect(project({ from: '2026-01-31', value: 1000, perMonth: -10, target: 2000, months: 12 }).reached).toBeNull();
+    expect(project({ from: '2026-01-31', value: 5000, perMonth: 10, target: 2000 }).reached).toBeNull();
+    expect(project({ from: '2026-01-31', value: 900, perMonth: -300, target: 0 }).reached).toBe('2026-04-30');
+  });
+
+  it('pays a loan off on schedule from its rate and current principal paydown', () => {
+    // A 30-year $200,000 loan at 6% pays $1,199.10 a month; $199.10 of the first goes to principal.
+    const { reached, payment, points } = amortize({ from: '2026-01-01', balance: 200000, ratePct: 6, principalPerMonth: 199.10105 });
+    expect(payment).toBeCloseTo(1199.1, 1);
+    expect(points.length).toBe(360);
+    expect(reached).toBe('2056-01-01');
+    expect(amortize({ from: '2026-01-01', balance: 200000, ratePct: 6, principalPerMonth: 0 }).reached).toBeNull();
+  });
+
+  it('sums what is owed on loans per snapshot', () => {
+    expect(loanSeries([a, manual, b])).toEqual([
+      { date: '2026-01-01', value: 80000, accounts: [{ name: 'Mortgage', owed: 80000 }] },
+      { date: '2026-04-01', value: 79000, accounts: [{ name: 'Mortgage', owed: 79000 }] },
+    ]);
   });
 });

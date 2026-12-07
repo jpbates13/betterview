@@ -26,6 +26,8 @@ import NetWorthExportMenu from './NetWorthExportMenu';
 import NetWorthChart from './NetWorthChart';
 import ChangeBreakdown from './ChangeBreakdown';
 import SavingsGrowthSection from './SavingsGrowthSection';
+import GoalSection from './GoalSection';
+import LoanPayoffSection from './LoanPayoffSection';
 
 type Panel = 'fidelity' | 'history' | 'figure' | null;
 
@@ -400,6 +402,10 @@ export default function NetWorthHistorySection() {
       )}
 
       <SavingsGrowthSection history={history} />
+
+      <GoalSection history={history} />
+
+      <LoanPayoffSection history={history} />
 
       {latestSnapshot && (
         <Section
