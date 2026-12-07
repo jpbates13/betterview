@@ -296,6 +296,39 @@ export function project({ from, value, perMonth, target = null, months = 120 }) 
   return { points, reached: null };
 }
 
+/** Yearly returns on investments for the slow, middle and fast outlooks, in percent. */
+export const DEFAULT_RETURNS = { low: 4, mid: 6, high: 8 };
+
+/**
+ * Net worth ahead in three outlooks. Investments grow at each yearly return, compounding
+ * monthly, and each month adds that outlook's saving, invested; everything else stays as it
+ * is. A saving left null is today's pace less what the middle return would have added to
+ * your investments, so the middle outlook starts at today's pace and bends up from there.
+ */
+export function growthOutlook({
+  from, netWorth, invested, perMonth, returns = DEFAULT_RETURNS, savings = null, months = 360, target = null,
+}) {
+  const saving = perMonth - (invested * returns.mid) / 1200;
+  const rest = netWorth - invested;
+  const heading = target !== null && target > netWorth;
+  const run = (level) => {
+    const r = returns[level] / 1200;
+    const add = savings?.[level] ?? saving;
+    const points = [];
+    let reached = null;
+    let grown = invested;
+    for (let m = 1; m <= months; m += 1) {
+      grown = grown * (1 + r) + add;
+      const value = round2(rest + grown);
+      const date = addMonths(from, m);
+      points.push({ date, value });
+      if (heading && reached === null && value >= target) reached = date;
+    }
+    return { points, reached, saving: round2(add) };
+  };
+  return { saving: round2(saving), low: run('low'), mid: run('mid'), high: run('high') };
+}
+
 const LOAN = /mortgage|loan|heloc/i;
 
 /** What's owed on loans (mortgage and the like) on each snapshot, as a positive number. */

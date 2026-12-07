@@ -1,9 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Target } from 'lucide-react';
-import { CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { getNetWorthGoal, setNetWorthGoal } from '../../db/netWorth.js';
-import { project, trendPerMonth } from '../../db/netWorthSeries.js';
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { getNetWorthGoal, getOutlookSettings, setNetWorthGoal, setOutlookSettings } from '../../db/netWorth.js';
+import type { OutlookSettings } from '../../db/netWorth.js';
+import { DEFAULT_RETURNS, growthOutlook, trendPerMonth, viewTotals } from '../../db/netWorthSeries.js';
 import { ErrorNote, Kpi, Section } from '../planning/ui';
 import {
   errorMessage, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass, useDbData, useMutation,
@@ -30,12 +31,22 @@ const yearsAndMonths = (from: string, to: string) => {
   return [y && `${y} year${y === 1 ? '' : 's'}`, m && `${m} month${m === 1 ? '' : 's'}`].filter(Boolean).join(' ') || 'under a month';
 };
 
-type ChartRow = { time: number; actual?: number; projected?: number };
+type ChartRow = { time: number; actual?: number; projected?: number; range?: [number, number] };
+const RANGE_COLOR = '#93C5FD';
+const LEVELS = ['low', 'mid', 'high'] as const;
+type Level = typeof LEVELS[number];
+const LEVEL_NAMES: Record<Level, string> = { low: 'Pessimistic', mid: 'Realistic', high: 'Optimistic' };
 
 /** A net worth goal, your recent pace, and where that pace leads. */
 export default function GoalSection({ history }: { history: NetWorthWithOutside[] }) {
-  const load = useCallback((db: DbApi) => getNetWorthGoal(db), []);
-  const { data: goal, error: loadError } = useDbData(load, null as { amount: number; label: string } | null);
+  const load = useCallback(async (db: DbApi) => ({ goal: await getNetWorthGoal(db), settings: await getOutlookSettings(db) }), []);
+  const { data: { goal, settings }, error: loadError } = useDbData(load, {
+    goal: null as { amount: number; label: string } | null,
+    settings: null as OutlookSettings | null,
+  });
+  const returns = settings?.returns ?? DEFAULT_RETURNS;
+  const savings = settings?.savings ?? null;
+  const [draft, setDraft] = useState<Record<`${Level}${'Return' | 'Saving'}`, string> | null>(null);
   const mutate = useMutation();
   const [editing, setEditing] = useState(false);
   const [amount, setAmount] = useState('');
@@ -44,21 +55,29 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
 
   const latest = history[history.length - 1];
   const pace = useMemo(() => trendPerMonth(history.map((p) => ({ date: p.date, value: p.netWorth }))), [history]);
+  // What's invested, from the latest snapshot with account detail.
+  const invested = useMemo(() => {
+    const snapshot = [...history].reverse().find((p) => p.accounts.length > 0 || Object.keys(p.outsideByAccount).length > 0);
+    return snapshot ? Math.max(0, viewTotals(snapshot).invested) : 0;
+  }, [history]);
   const outlook = useMemo(() => {
     if (!latest || pace === null) return null;
     const target = goal && goal.amount > latest.netWorth ? goal.amount : null;
-    // Run to the goal when it's within 30 years, otherwise show five years ahead.
-    const toGoal = target !== null ? project({ from: latest.date, value: latest.netWorth, perMonth: pace, target, months: 360 }) : null;
-    const span = toGoal?.reached ? toGoal.points.length : 60;
-    return { ...project({ from: latest.date, value: latest.netWorth, perMonth: pace, months: span }), reached: toGoal?.reached ?? null };
-  }, [latest, pace, goal]);
+    const all = growthOutlook({ from: latest.date, netWorth: latest.netWorth, invested, perMonth: pace, returns, savings, target });
+    const reached = { low: all.low.reached, mid: all.mid.reached, high: all.high.reached };
+    // Run to the goal in the middle outlook when it's within 30 years, otherwise five years ahead.
+    const span = reached.mid ? Math.max(12, all.mid.points.findIndex((p) => p.date === reached.mid) + 1) : 60;
+    const points = all.mid.points.slice(0, span).map((p, i) => ({ ...p, low: all.low.points[i].value, high: all.high.points[i].value }));
+    const ahead = (months: number) => ({ low: all.low.points[months - 1].value, mid: all.mid.points[months - 1].value, high: all.high.points[months - 1].value });
+    return { points, reached, saving: all.saving, in1y: ahead(12), in5y: ahead(60) };
+  }, [latest, pace, goal, invested, returns, savings]);
 
   const rows: ChartRow[] = useMemo(() => {
     if (!latest || !outlook) return [];
     const startIso = new Date(toTime(latest.date) - 2 * 365 * 86_400_000).toISOString().slice(0, 10);
     const past: ChartRow[] = history.filter((p) => p.date >= startIso).map((p) => ({ time: toTime(p.date), actual: p.netWorth }));
-    past[past.length - 1] = { ...past[past.length - 1], projected: latest.netWorth };
-    return [...past, ...outlook.points.map((p) => ({ time: toTime(p.date), projected: p.value }))];
+    past[past.length - 1] = { ...past[past.length - 1], projected: latest.netWorth, range: [latest.netWorth, latest.netWorth] };
+    return [...past, ...outlook.points.map((p) => ({ time: toTime(p.date), projected: p.value, range: [p.low, p.high] as [number, number] }))];
   }, [history, latest, outlook]);
 
   if (!latest || history.length < 2) return null;
@@ -89,15 +108,46 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
 
   const progress = goal && goal.amount > 0 ? Math.max(0, Math.min(1, latest.netWorth / goal.amount)) : null;
   const done = goal !== null && latest.netWorth >= goal.amount;
-  const in1y = pace === null ? undefined : latest.netWorth + pace * 12;
-  const in5y = pace === null ? undefined : latest.netWorth + pace * 60;
+  const spread = outlook !== null && outlook.in5y.high - outlook.in5y.low >= 1;
+  const rangeHint = (at: { low: number; high: number } | undefined) => (at && spread
+    ? `${moneyWhole(at.low)} to ${moneyWhole(at.high)}`
+    : 'At this pace');
+  const in1y = outlook?.in1y.mid;
+  const in5y = outlook?.in5y.mid;
+  const fields = draft ?? Object.fromEntries(LEVELS.flatMap((k) => [
+    [`${k}Return`, String(returns[k])],
+    [`${k}Saving`, savings?.[k] === null || savings?.[k] === undefined ? '' : String(savings[k])],
+  ])) as Record<`${Level}${'Return' | 'Saving'}`, string>;
+  const saveOutlooks = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!draft) return;
+    try {
+      await mutate((db) => setOutlookSettings(db, {
+        returns: { low: draft.lowReturn, mid: draft.midReturn, high: draft.highReturn },
+        savings: { low: draft.lowSaving, mid: draft.midSaving, high: draft.highSaving },
+      }));
+      setDraft(null);
+      setError('');
+    } catch (err) {
+      setError(errorMessage(err, 'Could not save the outlooks.'));
+    }
+  };
+  const resetOutlooks = async () => {
+    try {
+      await mutate((db) => setOutlookSettings(db, null));
+      setDraft(null);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not reset the outlooks.'));
+    }
+  };
+  const goalDate = (iso: string | null) => (iso ? monthYear(iso) : 'not within 30 years');
   const ticks = yearTicks(rows);
 
   return (
     <Section
       icon={Target}
       title="Goal and outlook"
-      description="Your pace over the last 12 months, carried forward in a straight line. It's a rough guide, not a forecast."
+      description="Three outlooks, each your investments growing at a yearly return plus a monthly saving. Both are yours to set. It's a rough guide, not a forecast."
       action={!editing && (
         <button type="button" className={secondaryButtonClass} onClick={openEditor}>{goal ? 'Edit goal' : 'Set a goal'}</button>
       )}
@@ -126,8 +176,8 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
           hint="Trend over the last 12 months"
           tone={pace === null ? 'neutral' : pace >= 0 ? 'good' : 'bad'}
         />
-        <Kpi label="In 1 year" value={in1y === undefined ? '—' : moneyWhole(in1y)} hint="At this pace" />
-        <Kpi label="In 5 years" value={in5y === undefined ? '—' : moneyWhole(in5y)} hint="At this pace" />
+        <Kpi label="In 1 year" value={in1y === undefined ? '—' : moneyWhole(in1y)} hint={rangeHint(outlook?.in1y)} />
+        <Kpi label="In 5 years" value={in5y === undefined ? '—' : moneyWhole(in5y)} hint={rangeHint(outlook?.in5y)} />
       </div>
 
       {goal && (
@@ -142,18 +192,62 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
           <p className="text-sm text-gray-700 mt-1">
             {done
               ? `Reached. You're ${money(latest.netWorth - goal.amount)} past it.`
-              : outlook?.reached
-                ? `${money(goal.amount - latest.netWorth)} to go. At this pace you'd get there around ${monthYear(outlook.reached)}, in ${yearsAndMonths(latest.date, outlook.reached)}.`
-                : `${money(goal.amount - latest.netWorth)} to go. At this pace it's more than 30 years off.`}
+              : outlook?.reached.mid
+                ? `${money(goal.amount - latest.netWorth)} to go. Realistically you'd get there around ${monthYear(outlook.reached.mid)}, in ${yearsAndMonths(latest.date, outlook.reached.mid)}.`
+                : `${money(goal.amount - latest.netWorth)} to go. Realistically it's more than 30 years off.`}
           </p>
+          {!done && outlook && spread && (
+            <p className="text-xs text-gray-500 mt-0.5">
+              Optimistic: {goalDate(outlook.reached.high)}. Pessimistic: {goalDate(outlook.reached.low)}.
+            </p>
+          )}
         </div>
+      )}
+
+      {outlook && (
+        <form onSubmit={saveOutlooks} className="mb-3 text-sm">
+          <div className="grid grid-cols-3 gap-2 max-w-md">
+            {LEVELS.map((k) => (
+              <fieldset key={k} className="space-y-1 min-w-0">
+                <legend className="text-xs font-semibold text-gray-700">{LEVEL_NAMES[k]}</legend>
+                <label className="block text-xs text-gray-600">
+                  Return (%/yr)
+                  <input className={inputClass} inputMode="decimal" value={fields[`${k}Return`]} onChange={(e) => setDraft({ ...fields, [`${k}Return`]: e.target.value })} />
+                </label>
+                <label className="block text-xs text-gray-600">
+                  Saving ($/mo)
+                  <input
+                    className={inputClass}
+                    inputMode="decimal"
+                    value={fields[`${k}Saving`]}
+                    placeholder={String(Math.round(outlook.saving))}
+                    onChange={(e) => setDraft({ ...fields, [`${k}Saving`]: e.target.value })}
+                  />
+                </label>
+              </fieldset>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            {draft !== null && (
+              <>
+                <button type="submit" className={secondaryButtonClass}>Save</button>
+                <button type="button" className={secondaryButtonClass} onClick={() => { setDraft(null); setError(''); }}>Cancel</button>
+              </>
+            )}
+            {draft === null && settings && <button type="button" className={secondaryButtonClass} onClick={resetOutlooks}>Reset</button>}
+            <p className="text-xs text-gray-500 flex-1 min-w-48">
+              Growth on {moneyWhole(invested)} invested, plus each month's saving. A blank saving uses your pace: about {outlook.saving >= 0 ? '' : '−'}{moneyWhole(Math.abs(outlook.saving))}/mo, today's trend less {returns.mid}% growth. Home value and debts stay as they are.
+            </p>
+          </div>
+        </form>
       )}
 
       {rows.length > 1 && (
         <>
           <ul className="flex flex-wrap gap-x-3 gap-y-1 mb-2 text-xs text-gray-600" aria-label="Legend">
             <li className="flex items-center gap-1"><span className="inline-block h-0.5 w-3" style={{ background: HISTORY_COLOR }} aria-hidden="true" />Net worth</li>
-            <li className="flex items-center gap-1"><span className="inline-block w-3 border-t-2 border-dashed" style={{ borderColor: HISTORY_COLOR }} aria-hidden="true" />At this pace</li>
+            <li className="flex items-center gap-1"><span className="inline-block w-3 border-t-2 border-dashed" style={{ borderColor: HISTORY_COLOR }} aria-hidden="true" />Realistic</li>
+            {spread && <li className="flex items-center gap-1"><span className="inline-block h-2.5 w-3 rounded-sm" style={{ background: RANGE_COLOR, opacity: 0.6 }} aria-hidden="true" />Pessimistic to optimistic</li>}
             {goal && !done && <li className="flex items-center gap-1"><span className="inline-block w-3 border-t-2 border-dashed" style={{ borderColor: GOAL_COLOR }} aria-hidden="true" />Goal</li>}
           </ul>
           <div className="h-56 -ml-2">
@@ -176,9 +270,12 @@ export default function GoalSection({ history }: { history: NetWorthWithOutside[
                 {goal && !done && <ReferenceLine y={goal.amount} stroke={GOAL_COLOR} strokeDasharray="6 4" ifOverflow="extendDomain" />}
                 <ReferenceLine x={toTime(latest.date)} stroke="#D1D5DB" />
                 <Tooltip
-                  formatter={(value, name) => [money(Number(value)), name === 'projected' ? 'At this pace' : 'Net worth']}
+                  formatter={(value, name) => (Array.isArray(value)
+                    ? [`${money(Number(value[0]))} to ${money(Number(value[1]))}`, 'Pessimistic to optimistic']
+                    : [money(Number(value)), name === 'projected' ? 'Realistic' : 'Net worth'])}
                   labelFormatter={(t) => monthYear(new Date(Number(t)).toISOString().slice(0, 10))}
                 />
+                {spread && <Area dataKey="range" stroke="none" fill={RANGE_COLOR} fillOpacity={0.35} isAnimationActive={false} connectNulls activeDot={false} />}
                 <Line dataKey="actual" stroke={HISTORY_COLOR} strokeWidth={2} dot={false} isAnimationActive={false} connectNulls />
                 <Line dataKey="projected" stroke={HISTORY_COLOR} strokeWidth={2} strokeDasharray="5 5" dot={false} isAnimationActive={false} connectNulls />
               </ComposedChart>

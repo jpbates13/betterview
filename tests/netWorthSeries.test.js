@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, growthOutlook, loanSchedule, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -281,5 +281,39 @@ describe('unifyAccounts', () => {
   it('leaves an account alone when its name has more than one set of digits', () => {
     const two = [...history, { date: '2026-01-04', accounts: [account('9999', 'Brokerage')] }];
     expect(unifyAccounts(two)[0].accounts[0].mask).toBe('');
+  });
+});
+
+describe('growthOutlook', () => {
+  const base = { from: '2026-01-31', netWorth: 100000, invested: 60000, perMonth: 1000 };
+
+  it('starts the middle outlook at today\'s pace and compounds from there', () => {
+    const o = growthOutlook({ ...base, months: 120 });
+    expect(o.saving).toBe(700);
+    expect(o.mid.points[0].value).toBeCloseTo(101000, 0);
+    // A straight line would give 220,000 after ten years; growth on growth adds to it.
+    expect(o.mid.points[119].value).toBeGreaterThan(220000);
+    expect(o.low.points[119].value).toBeLessThan(o.mid.points[119].value);
+    expect(o.high.points[119].value).toBeGreaterThan(o.mid.points[119].value);
+  });
+
+  it('dates a goal in each outlook, soonest at the fastest return', () => {
+    const o = growthOutlook({ ...base, target: 250000 });
+    expect(o.high.reached < o.mid.reached).toBe(true);
+    expect(o.mid.reached < o.low.reached).toBe(true);
+    expect(growthOutlook({ ...base, target: 50000 }).mid.reached).toBeNull();
+  });
+
+  it('with no returns, is the straight-line pace', () => {
+    const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, months: 12 });
+    expect(o.low.points[11].value).toBe(112000);
+    expect(o.high.points[11].value).toBe(112000);
+  });
+
+  it('uses a saving you set for an outlook, and the derived one for the rest', () => {
+    const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, savings: { low: 200, mid: null, high: 2000 }, months: 12 });
+    expect([o.low.saving, o.mid.saving, o.high.saving]).toEqual([200, 1000, 2000]);
+    expect(o.low.points[11].value).toBe(102400);
+    expect(o.high.points[11].value).toBe(124000);
   });
 });

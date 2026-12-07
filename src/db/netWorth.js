@@ -324,3 +324,45 @@ export async function setLoanOrigin(db, origin) {
   }
   await saveDbToBrowser(db);
 }
+
+// ── The goal outlooks: yearly return and monthly saving for each ──────────────────
+const OUTLOOKS_KEY = 'net_worth_outlooks';
+const LEVELS = ['low', 'mid', 'high'];
+const parseNumber = (v) => (v === null || v === undefined || String(v).trim() === '' ? null : Number(String(v).replace(/[$,%\s]/g, '')));
+
+/**
+ * { returns: { low, mid, high } in percent a year, savings: { low, mid, high } in dollars a
+ * month, each null for "from your pace" }, or null when nothing's been set.
+ */
+export async function getOutlookSettings(db) {
+  await bootstrapSchema(db);
+  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(OUTLOOKS_KEY));
+  try {
+    const value = row ? JSON.parse(row.value) : null;
+    if (!value || !LEVELS.every((k) => Number.isFinite(value.returns?.[k]))) return null;
+    const savings = Object.fromEntries(LEVELS.map((k) => [k, Number.isFinite(value.savings?.[k]) ? value.savings[k] : null]));
+    return { returns: Object.fromEntries(LEVELS.map((k) => [k, value.returns[k]])), savings };
+  } catch {
+    return null;
+  }
+}
+
+/** Saves the outlooks' returns and savings (a blank saving means "from your pace"); null resets. */
+export async function setOutlookSettings(db, settings) {
+  await bootstrapSchema(db);
+  if (!settings) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(OUTLOOKS_KEY));
+  else {
+    const returns = Object.fromEntries(LEVELS.map((k) => [k, parseNumber(settings.returns?.[k])]));
+    if (!LEVELS.every((k) => Number.isFinite(returns[k]) && returns[k] > -50 && returns[k] < 50)) {
+      throw new Error('Enter each return as a percent, like 6.');
+    }
+    if (!(returns.low <= returns.mid && returns.mid <= returns.high)) throw new Error('Order the returns from slow to fast.');
+    const savings = Object.fromEntries(LEVELS.map((k) => [k, parseNumber(settings.savings?.[k])]));
+    if (!LEVELS.every((k) => savings[k] === null || Number.isFinite(savings[k]))) throw new Error('Enter each monthly saving as an amount, or leave it blank.');
+    await db.exec(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+      binds(OUTLOOKS_KEY, JSON.stringify({ returns, savings })),
+    );
+  }
+  await saveDbToBrowser(db);
+}

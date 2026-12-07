@@ -62,3 +62,10 @@ export function loanSchedule(options: { originDate: string; amount: number; rate
 export function outsideKey(name: string): string;
 export function withOutsideCategories<T>(history: T[], overrides: Record<string, string> | null | undefined): T[];
 export function unifyAccounts<T extends { accounts?: NetWorthAccount[] }>(history: T[]): T[];
+export interface Returns { low: number; mid: number; high: number }
+export const DEFAULT_RETURNS: Returns;
+type Outlook = { points: { date: string; value: number }[]; reached: string | null; saving: number };
+export function growthOutlook(options: {
+  from: string; netWorth: number; invested: number; perMonth: number; returns?: Returns;
+  savings?: { low: number | null; mid: number | null; high: number | null } | null; months?: number; target?: number | null;
+}): { saving: number; low: Outlook; mid: Outlook; high: Outlook };
