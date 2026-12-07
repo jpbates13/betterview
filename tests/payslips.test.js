@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { makeDb } from './testDb.js';
 import {
   checkPayslips, deletePayslip, getMatchRules, getPayslips, matchDeposits, matchOn, parsePayslip, parsePayslips,
-  payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules,
+  paycheckBreakdown, payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules,
 } from '../src/db/payslips.js';
 
 const text = readFileSync(new URL('./fixtures/payslip.txt', import.meta.url), 'utf8');
@@ -98,6 +98,19 @@ describe('the match and payroll saving', () => {
       { year: 2026, asOf: '2026-06-19', complete: false, gross: 26000, retirement: 3350, hsa: 650, match: 2080, total: 6080 },
     ]);
     expect(payrollPerMonth([], rules)).toBeNull();
+  });
+
+  it('splits pay into taxes, saving, other deductions and take-home, by month and year', () => {
+    const p = parsePayslip(text);
+    expect(p).toMatchObject({ taxes: 400, imputed: 1 });
+    const old = { ...p, payDate: '2026-05-01', id: '2026-05-01', taxes: null };
+    const { rows, missing } = paycheckBreakdown([old, p, { ...p, payDate: '2026-06-30' }], rules);
+    // Pay 1,999 = taxes 400 + retirement 250 + HSA 50 + other 50 + net 1,249; match 100 + 60.
+    expect(rows).toEqual([
+      { key: '2026-06', paychecks: 2, pay: 3998, taxes: 800, retirement: 500, hsa: 100, other: 100, net: 2498, match: 320 },
+    ]);
+    expect(missing).toBe(1);
+    expect(paycheckBreakdown([p], rules, { by: 'year' }).rows[0]).toMatchObject({ key: '2026', pay: 1999 });
   });
 
   it('adds up each calendar month by pay date', () => {

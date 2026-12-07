@@ -106,7 +106,11 @@ export function parsePayslip(text) {
       + (summary.nonpayroll ?? 0) - summary.net) < 0.02;
   return {
     payDate, periodStart, periodEnd, periods: periods ?? 26, salary, gross, retirement, hsa,
-    net: summary.net ?? null, balanced, items,
+    net: summary.net ?? null,
+    // For where the pay went: taxes, and imputed income (in gross but never paid).
+    taxes: summary.taxes ?? null,
+    imputed: summary.imputed ?? 0,
+    balanced, items,
   };
 }
 
@@ -204,8 +208,8 @@ export async function getPayslips(db) {
     : [];
 }
 
-const stored = ({ id, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net = null }) => ({
-  id: id ?? payDate, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net,
+const stored = ({ id, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net = null, taxes = null, imputed = 0 }) => ({
+  id: id ?? payDate, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net, taxes, imputed,
 });
 
 /** Saves parsed payslips, each replacing one with the same id (its pay date, or date#n). */
@@ -308,6 +312,39 @@ export function payrollByMonth(payslips, rules) {
     months[month] = round2((months[month] ?? 0) + p.retirement.current + p.hsa.current + match);
   }
   return months;
+}
+
+/**
+ * Where the pay went, by month (`by: 'month'`) or year: pay (gross less imputed income),
+ * taxes, retirement, HSA, other deductions (benefits and the rest) and net pay, plus the
+ * match. Payslips saved before taxes were kept are left out and counted in `missing`.
+ */
+export function paycheckBreakdown(payslips, rules, { by = 'month' } = {}) {
+  const rows = new Map();
+  let missing = 0;
+  for (const p of payslips) {
+    if (p.taxes === null || p.taxes === undefined || p.net === null || p.net === undefined) {
+      missing += 1;
+      continue;
+    }
+    const key = by === 'year' ? p.payDate.slice(0, 4) : p.payDate.slice(0, 7);
+    const row = rows.get(key) ?? { key, paychecks: 0, pay: 0, taxes: 0, retirement: 0, hsa: 0, other: 0, net: 0, match: 0 };
+    const pay = p.gross.current - (p.imputed ?? 0);
+    row.paychecks += 1;
+    row.pay += pay;
+    row.taxes += p.taxes;
+    row.retirement += p.retirement.current;
+    row.hsa += p.hsa.current;
+    row.net += p.net;
+    // Whatever's left: benefits, insurance and other deductions.
+    row.other += pay - p.taxes - p.retirement.current - p.hsa.current - p.net;
+    row.match += matchOn(rules, p.payDate, p.gross.current, p.retirement.current);
+    rows.set(key, row);
+  }
+  const list = [...rows.values()]
+    .sort((a, b) => (a.key < b.key ? -1 : 1))
+    .map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'number' && k !== 'paychecks' ? round2(v) : v])));
+  return { rows: list, missing };
 }
 
 /**

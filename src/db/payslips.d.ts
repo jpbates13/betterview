@@ -13,6 +13,9 @@ export interface Payslip {
   retirement: Amounts;
   hsa: Amounts;
   net: number | null;
+  /** Employee taxes this paycheck; null on payslips saved before it was kept. */
+  taxes?: number | null;
+  imputed?: number;
 }
 export interface ParsedPayslip extends Payslip {
   /** Whether the summary adds up to the net payment; null without a summary. */
@@ -41,3 +44,7 @@ export function matchDeposits(payslips: Payslip[], deposits: { id: number; date:
   unmatched: string[];
 };
 export function getDeposits(db: DbApi, range: { start: string; end: string }): Promise<{ id: number; date: string; amount: number }[]>;
+export interface PaycheckRow {
+  key: string; paychecks: number; pay: number; taxes: number; retirement: number; hsa: number; other: number; net: number; match: number;
+}
+export function paycheckBreakdown(payslips: Payslip[], rules: MatchRule[], options?: { by?: 'month' | 'year' }): { rows: PaycheckRow[]; missing: number };
