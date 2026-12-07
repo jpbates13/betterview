@@ -9,6 +9,12 @@ import {
 const text = readFileSync(new URL('./fixtures/payslip.txt', import.meta.url), 'utf8');
 
 describe('parsePayslip', () => {
+  it('adds a non-payroll payment back when checking the summary', () => {
+    const withExpense = text
+      .replace('Net Payment 1,249.00 16,237.00', 'Nonpayroll Payment 100.00 100.00\nNet Payment 1,349.00 16,337.00');
+    expect(parsePayslip(withExpense)).toMatchObject({ net: 1349, balanced: true });
+  });
+
   it('reads the dates, pay and what goes to retirement and the HSA', () => {
     const p = parsePayslip(text);
     expect(p).toMatchObject({
@@ -50,6 +56,10 @@ describe('many payslips at once', () => {
     const [gap] = parsePayslips(later('17-Jul-2026', { ytdGross: 30000, ytdRet: 3850 })).payslips;
     expect(checkPayslips([a, gap]).map((i) => i.payDate)).toEqual(['2026-07-17']);
     expect(checkPayslips([{ ...a, balanced: false }])[0].problem).toMatch(/add up/);
+    // A second payslip on one date comes before the next date's.
+    const [, second] = parsePayslips([text, later('19-Jun-2026')].join('\n')).payslips;
+    const [third] = parsePayslips(later('03-Jul-2026', { ytdGross: 30000, ytdRet: 3850 }).replace('HSA 50.00 700.00', 'HSA 50.00 750.00')).payslips;
+    expect(checkPayslips([third, second, a])).toEqual([]);
   });
 
   it('pairs net pay with a deposit of the same amount within a week', () => {

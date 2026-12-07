@@ -68,7 +68,9 @@ export function parsePayslip(text) {
   let section = '';
   let gross = null;
   const summary = {};
-  const SUMMARY = { 'imputed earnings': 'imputed', 'pretax deductions': 'pretax', 'employee tax deductions': 'taxes', 'net payment': 'net', 'net pay': 'net' };
+  const SUMMARY = {
+    'imputed earnings': 'imputed', 'pretax deductions': 'pretax', 'employee tax deductions': 'taxes', 'nonpayroll payment': 'nonpayroll', 'net payment': 'net', 'net pay': 'net',
+  };
   const retirement = { current: 0, ytd: 0 };
   const hsa = { current: 0, ytd: 0 };
   const items = [];
@@ -96,15 +98,25 @@ export function parsePayslip(text) {
     items.push({ label: row.label, kind, current, ytd, employer: /employer/.test(section) });
   }
   if (!payDate || !gross) return null;
-  // Net pay should be gross less imputed income, deductions and taxes; null when the
-  // summary isn't there to check.
+  // Net pay should be gross less imputed income, deductions and taxes, plus any
+  // non-payroll payment (an expense paid with the check); null when the summary isn't
+  // there to check.
   const balanced = summary.net === undefined ? null
-    : Math.abs(gross.current - (summary.imputed ?? 0) - (summary.pretax ?? 0) - (summary.taxes ?? 0) - (summary.afterTax ?? 0) - summary.net) < 0.02;
+    : Math.abs(gross.current - (summary.imputed ?? 0) - (summary.pretax ?? 0) - (summary.taxes ?? 0) - (summary.afterTax ?? 0)
+      + (summary.nonpayroll ?? 0) - summary.net) < 0.02;
   return {
     payDate, periodStart, periodEnd, periods: periods ?? 26, salary, gross, retirement, hsa,
     net: summary.net ?? null, balanced, items,
   };
 }
+
+// Plain string order, so "2023-03-03#2" sorts before "2023-03-10" (localeCompare
+// skips the punctuation and doesn't).
+const byId = (a, b) => {
+  const x = a.id ?? a.payDate;
+  const y = b.id ?? b.payDate;
+  return x < y ? -1 : x > y ? 1 : 0;
+};
 
 const PAGE_ONE = /^(?:Payslip\s*)?Page:?\s*1\s+of\s+\d+/i;
 
@@ -136,7 +148,7 @@ export function parsePayslips(text) {
       byDate.set(key, { ...slip, id: key });
     }
   }
-  return { payslips: [...byDate.values()].sort((a, b) => a.id.localeCompare(b.id)), unread };
+  return { payslips: [...byDate.values()].sort(byId), unread };
 }
 
 /**
@@ -145,7 +157,7 @@ export function parsePayslips(text) {
  * or a misread number).
  */
 export function checkPayslips(payslips) {
-  const sorted = [...payslips].sort((a, b) => (a.id ?? a.payDate).localeCompare(b.id ?? b.payDate));
+  const sorted = [...payslips].sort(byId);
   const issues = [];
   let previous = null;
   for (const p of sorted) {
@@ -188,7 +200,7 @@ const writeJson = async (db, key, value) => {
 export async function getPayslips(db) {
   const list = await readJson(db, PAYSLIPS_KEY, []);
   return Array.isArray(list)
-    ? list.filter((p) => p?.payDate && p?.gross).map((p) => ({ ...p, id: p.id ?? p.payDate })).sort((a, b) => a.id.localeCompare(b.id))
+    ? list.filter((p) => p?.payDate && p?.gross).map((p) => ({ ...p, id: p.id ?? p.payDate })).sort(byId)
     : [];
 }
 
