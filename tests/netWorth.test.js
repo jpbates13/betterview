@@ -4,7 +4,7 @@ import { makeDb } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { daysOld, parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
 import {
-  addOutsideAccounts, balanceOn, getCategoryOverrides, setCategoryOverride, getLoanOrigin, setLoanOrigin, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
+  addOutsideAccounts, balanceOn, getCategoryOverrides, setCategoryOverride, getLoanOrigin, setLoanOrigin, getOutlookSettings, setOutlookSettings, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
   importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setAccountAddsToNetWorth, setNetWorthPoint,
 } from '../src/db/netWorth.js';
 
@@ -340,6 +340,20 @@ describe('net worth goal', () => {
     await expect(setNetWorthGoal(db, { amount: 'lots' })).rejects.toThrow(/goal amount/);
     await setNetWorthGoal(db, null);
     expect(await getNetWorthGoal(db)).toBeNull();
+  });
+});
+
+describe('outlook settings', () => {
+  it('saves, checks and resets the returns and savings', async () => {
+    const db = await freshDb();
+    expect(await getOutlookSettings(db)).toBeNull();
+    await setOutlookSettings(db, { returns: { low: '3%', mid: '5', high: 7.5 }, savings: { low: '$1,000', mid: '', high: null } });
+    expect(await getOutlookSettings(db)).toEqual({ returns: { low: 3, mid: 5, high: 7.5 }, savings: { low: 1000, mid: null, high: null } });
+    await expect(setOutlookSettings(db, { returns: { low: 8, mid: 5, high: 7 } })).rejects.toThrow(/slow to fast/);
+    await expect(setOutlookSettings(db, { returns: { low: 'x', mid: 5, high: 7 } })).rejects.toThrow(/percent/);
+    await expect(setOutlookSettings(db, { returns: { low: 3, mid: 5, high: 7 }, savings: { low: 'lots', mid: '', high: '' } })).rejects.toThrow(/monthly saving/);
+    await setOutlookSettings(db, null);
+    expect(await getOutlookSettings(db)).toBeNull();
   });
 });
 

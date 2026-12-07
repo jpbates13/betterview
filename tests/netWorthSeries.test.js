@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, paceRange, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, growthOutlook, loanSchedule, unifyAccounts, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -284,24 +284,36 @@ describe('unifyAccounts', () => {
   });
 });
 
-describe('paceRange', () => {
-  const monthly = (paces) => {
-    let value = 10000;
-    return [{ date: '2020-01-31', netWorth: value }, ...paces.map((p, i) => {
-      value += p;
-      return { date: new Date(Date.UTC(2020, i + 2, 0)).toISOString().slice(0, 10), netWorth: value };
-    })];
-  };
+describe('growthOutlook', () => {
+  const base = { from: '2026-01-31', netWorth: 100000, invested: 60000, perMonth: 1000 };
 
-  it('needs enough 12-month stretches', () => {
-    expect(paceRange(monthly(Array(14).fill(500)))).toBeNull();
-    expect(paceRange(monthly(Array(18).fill(500)))).toEqual({ low: 500, mid: 500, high: 500, samples: 7 });
+  it('starts the middle outlook at today\'s pace and compounds from there', () => {
+    const o = growthOutlook({ ...base, months: 120 });
+    expect(o.saving).toBe(700);
+    expect(o.mid.points[0].value).toBeCloseTo(101000, 0);
+    // A straight line would give 220,000 after ten years; growth on growth adds to it.
+    expect(o.mid.points[119].value).toBeGreaterThan(220000);
+    expect(o.low.points[119].value).toBeLessThan(o.mid.points[119].value);
+    expect(o.high.points[119].value).toBeGreaterThan(o.mid.points[119].value);
   });
 
-  it('spreads with slow and fast years', () => {
-    const r = paceRange(monthly([...Array(12).fill(200), ...Array(12).fill(1000), ...Array(12).fill(400)]));
-    expect(r.low).toBeLessThan(500);
-    expect(r.high).toBeGreaterThan(700);
-    expect(r.low).toBeLessThan(r.high);
+  it('dates a goal in each outlook, soonest at the fastest return', () => {
+    const o = growthOutlook({ ...base, target: 250000 });
+    expect(o.high.reached < o.mid.reached).toBe(true);
+    expect(o.mid.reached < o.low.reached).toBe(true);
+    expect(growthOutlook({ ...base, target: 50000 }).mid.reached).toBeNull();
+  });
+
+  it('with no returns, is the straight-line pace', () => {
+    const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, months: 12 });
+    expect(o.low.points[11].value).toBe(112000);
+    expect(o.high.points[11].value).toBe(112000);
+  });
+
+  it('uses a saving you set for an outlook, and the derived one for the rest', () => {
+    const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, savings: { low: 200, mid: null, high: 2000 }, months: 12 });
+    expect([o.low.saving, o.mid.saving, o.high.saving]).toEqual([200, 1000, 2000]);
+    expect(o.low.points[11].value).toBe(102400);
+    expect(o.high.points[11].value).toBe(124000);
   });
 });

@@ -30,3 +30,7 @@ export function setCategoryOverride(db: DbApi, key: string, category: string | n
 export interface LoanOrigin { date: string; amount: number; termYears: number | null }
 export function getLoanOrigin(db: DbApi): Promise<LoanOrigin | null>;
 export function setLoanOrigin(db: DbApi, origin: { date: string; amount: number | string; termYears?: number | string | null } | null): Promise<void>;
+export type Levels<T> = { low: T; mid: T; high: T };
+export interface OutlookSettings { returns: Levels<number>; savings: Levels<number | null> }
+export function getOutlookSettings(db: DbApi): Promise<OutlookSettings | null>;
+export function setOutlookSettings(db: DbApi, settings: { returns: Levels<number | string>; savings?: Levels<number | string | null> } | null): Promise<void>;

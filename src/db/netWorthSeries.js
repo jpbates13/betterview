@@ -296,29 +296,37 @@ export function project({ from, value, perMonth, target = null, months = 120 }) 
   return { points, reached: null };
 }
 
+/** Yearly returns on investments for the slow, middle and fast outlooks, in percent. */
+export const DEFAULT_RETURNS = { low: 4, mid: 6, high: 8 };
+
 /**
- * How fast net worth has grown over every 12-month stretch the history covers (one ending
- * at each month end), per month: the slow end (20th percentile), the middle and the fast
- * end (80th). Null with fewer than six stretches to go on.
+ * Net worth ahead in three outlooks. Investments grow at each yearly return, compounding
+ * monthly, and each month adds that outlook's saving, invested; everything else stays as it
+ * is. A saving left null is today's pace less what the middle return would have added to
+ * your investments, so the middle outlook starts at today's pace and bends up from there.
  */
-export function paceRange(history, { months = 12, minSamples = 6 } = {}) {
-  if (history.length < 2) return null;
-  const first = history[0].date;
-  const last = history[history.length - 1].date;
-  const paces = [];
-  for (let end = addMonths(first, months); end <= last; end = addMonths(end, 1)) {
-    const now = valueOn(history, end);
-    const then = valueOn(history, addMonths(end, -months));
-    if (now !== null && then !== null) paces.push((now - then) / months);
-  }
-  if (paces.length < minSamples) return null;
-  paces.sort((x, y) => x - y);
-  const at = (q) => {
-    const i = q * (paces.length - 1);
-    const lo = Math.floor(i);
-    return round2(paces[lo] + (paces[Math.ceil(i)] - paces[lo]) * (i - lo));
+export function growthOutlook({
+  from, netWorth, invested, perMonth, returns = DEFAULT_RETURNS, savings = null, months = 360, target = null,
+}) {
+  const saving = perMonth - (invested * returns.mid) / 1200;
+  const rest = netWorth - invested;
+  const heading = target !== null && target > netWorth;
+  const run = (level) => {
+    const r = returns[level] / 1200;
+    const add = savings?.[level] ?? saving;
+    const points = [];
+    let reached = null;
+    let grown = invested;
+    for (let m = 1; m <= months; m += 1) {
+      grown = grown * (1 + r) + add;
+      const value = round2(rest + grown);
+      const date = addMonths(from, m);
+      points.push({ date, value });
+      if (heading && reached === null && value >= target) reached = date;
+    }
+    return { points, reached, saving: round2(add) };
   };
-  return { low: at(0.2), mid: at(0.5), high: at(0.8), samples: paces.length };
+  return { saving: round2(saving), low: run('low'), mid: run('mid'), high: run('high') };
 }
 
 const LOAN = /mortgage|loan|heloc/i;
