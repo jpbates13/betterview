@@ -310,6 +310,12 @@ describe('growthOutlook', () => {
     expect(o.high.points[11].value).toBe(112000);
   });
 
+  it('uses a known saving in place of the estimate', () => {
+    const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, baseSaving: 300, months: 12 });
+    expect(o.saving).toBe(300);
+    expect(o.mid.points[11].value).toBe(103600);
+  });
+
   it('uses a saving you set for an outlook, and the derived one for the rest', () => {
     const o = growthOutlook({ ...base, returns: { low: 0, mid: 0, high: 0 }, savings: { low: 200, mid: null, high: 2000 }, months: 12 });
     expect([o.low.saving, o.mid.saving, o.high.saving]).toEqual([200, 1000, 2000]);

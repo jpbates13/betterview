@@ -321,13 +321,14 @@ export const DEFAULT_RETURNS = { low: 4, mid: 6, high: 8 };
 /**
  * Net worth ahead in three outlooks. Investments grow at each yearly return, compounding
  * monthly, and each month adds that outlook's saving, invested; everything else stays as it
- * is. A saving left null is today's pace less what the middle return would have added to
- * your investments, so the middle outlook starts at today's pace and bends up from there.
+ * is. A saving left null is `baseSaving`, or without it today's pace less what the middle
+ * return would have added to your investments (which counts any return above that as saving).
  */
 export function growthOutlook({
-  from, netWorth, invested, perMonth, returns = DEFAULT_RETURNS, savings = null, months = 360, target = null,
+  from, netWorth, invested, perMonth, returns = DEFAULT_RETURNS, savings = null, baseSaving = null, months = 360, target = null,
 }) {
-  const saving = perMonth - (invested * returns.mid) / 1200;
+  // `baseSaving`, when known (say from transactions and payslips), replaces the estimate.
+  const saving = baseSaving ?? perMonth - (invested * returns.mid) / 1200;
   const rest = netWorth - invested;
   const heading = target !== null && target > netWorth;
   const run = (level) => {

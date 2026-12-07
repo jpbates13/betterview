@@ -33,6 +33,7 @@ import SavingsGrowthSection from './SavingsGrowthSection';
 import GoalSection from './GoalSection';
 import LoanPayoffSection from './LoanPayoffSection';
 import AccountBalancesSection from './AccountBalancesSection';
+import PayrollSection from './PayrollSection';
 
 type Panel = 'fidelity' | 'history' | 'figure' | null;
 
@@ -519,7 +520,12 @@ export default function NetWorthHistorySection() {
         </>
       )}
 
-      {history.length > 0 && tab === 'savings' && <SavingsGrowthSection history={history} />}
+      {history.length > 0 && tab === 'savings' && (
+        <>
+          <SavingsGrowthSection history={history} />
+          <PayrollSection />
+        </>
+      )}
 
       {history.length > 0 && tab === 'plan' && (
         <>
