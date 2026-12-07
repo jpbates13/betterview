@@ -453,43 +453,11 @@ export async function deleteAccountBalance(db, id) {
 }
 
 /**
- * Month-end net worth: for each account, its latest snapshot on or before the month end,
- * carried forward by that account's transactions since the snapshot. Accounts with no
- * snapshot yet don't count. Liabilities are entered as negative balances.
+ * The share of what came in that wasn't spent. Payroll saving (retirement, HSA and match
+ * from payslips) never reaches the bank, so it counts both as come in and as saved. Null
+ * when nothing came in.
  */
-export async function getNetWorthSeries(db, { months = 24, today = new Date().toISOString().slice(0, 10) } = {}) {
-  const snapshots = await getAccountBalances(db);
-  if (snapshots.length === 0) return [];
-
-  const monthEnds = [];
-  const [year, month] = today.split('-').map(Number);
-  for (let i = months - 1; i >= 0; i -= 1) {
-    const d = new Date(Date.UTC(year, month - 1 - i + 1, 0));
-    const end = d.toISOString().slice(0, 10);
-    monthEnds.push(end > today ? today : end);
-  }
-  const earliest = snapshots.reduce((min, s) => (s.date < min ? s.date : min), today);
-
-  const accounts = [...new Set(snapshots.map((s) => s.account))];
-  const series = [];
-  for (const end of monthEnds) {
-    if (end < earliest) continue;
-    let total = 0;
-    const byAccount = {};
-    for (const account of accounts) {
-      const snapshot = snapshots.find((s) => s.account === account && s.date <= end);
-      if (!snapshot) continue;
-      const delta = toNumber((await queryRows(db, `
-        SELECT COALESCE(SUM(amount), 0) AS delta FROM transactions
-        WHERE is_hidden = 0 AND account = ? AND date > ? AND date <= ?;
-      `, binds(account, snapshot.date, end)))[0]?.delta);
-      byAccount[account] = round2(toNumber(snapshot.balance) + delta);
-      total += byAccount[account];
-    }
-    series.push({ date: end, netWorth: round2(total), byAccount });
-  }
-  return series;
-}
+export const savingsRate = (income, spent, payroll = 0) => (income + payroll > 0 ? (income + payroll - spent) / (income + payroll) : null);
 
 // ── Year in review and exports ───────────────────────────────────────────────
 
@@ -522,7 +490,7 @@ export async function getYearSummary(db, year) {
     income,
     grossExpenses: round2(totals?.gross_expenses),
     netSpent,
-    savingsRate: income > 0 ? (income - netSpent) / income : null,
+    savingsRate: income > 0 ? savingsRate(income, netSpent) : null,
     categories: [...byCategory.entries()]
       .map(([category, spent]) => ({ category, spent }))
       .filter((row) => row.spent > 0)
@@ -569,7 +537,7 @@ export async function getMonthlySavingsRate(db, { months = 12, today = new Date(
       income,
       spent,
       saved: round2(income - spent),
-      savingsRate: income > 0 ? (income - spent) / income : null,
+      savingsRate: income > 0 ? savingsRate(income, spent) : null,
     };
   });
 }
@@ -584,22 +552,6 @@ export async function getCategoryNames(db) {
     ORDER BY 1 COLLATE NOCASE;
   `);
   return rows.map((row) => String(row.category));
-}
-
-const csvCell = (value) => {
-  const text = value === null || value === undefined ? '' : String(value);
-  // Quote, and neutralise spreadsheet formulas.
-  const safe = /^[=+\-@]/.test(text) && Number.isNaN(Number(text)) ? `'${text}` : text;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-};
-
-export function transactionsToCsv(rows) {
-  const columns = ['date', 'description', 'merchant', 'amount', 'category', 'account', 'tags'];
-  const lines = [columns.join(',')];
-  for (const row of rows) {
-    lines.push(columns.map((column) => csvCell(Array.isArray(row[column]) ? row[column].join(' ') : row[column])).join(','));
-  }
-  return `${lines.join('\n')}\n`;
 }
 
 // ── Possible duplicates ──────────────────────────────────────────────────────
@@ -627,6 +579,27 @@ export async function getPossibleDuplicates(db) {
     ORDER BY a.date DESC
     LIMIT 200;
   `);
+}
+
+/**
+ * Split payments whose visible parts no longer add up to the original (a part went
+ * missing), for the review screen. Undo the split and split it again to repair one.
+ */
+export async function getBrokenSplits(db) {
+  await bootstrapSchema(db);
+  const rows = await queryRows(db, `
+    SELECT p.id, p.date, p.description, p.amount, p.account, COALESCE(SUM(c.amount), 0) AS parts, COUNT(c.id) AS part_count
+    FROM transactions p
+    LEFT JOIN transactions c ON c.split_parent_id = p.id
+    WHERE p.is_hidden = 1 AND p.split_parent_id IS NULL
+    GROUP BY p.id
+    HAVING ABS(COALESCE(SUM(c.amount), 0) - p.amount) >= 0.005
+    ORDER BY p.date DESC;
+  `);
+  return rows.map((r) => ({
+    id: Number(r.id), date: r.date, description: r.description, account: r.account,
+    amount: round2(r.amount), parts: round2(r.parts), partCount: Number(r.part_count), missing: round2(Number(r.amount) - Number(r.parts)),
+  }));
 }
 
 export { monthBounds };

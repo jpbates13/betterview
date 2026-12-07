@@ -30,7 +30,7 @@ function PayTooltip({ active, payload }: { active?: boolean; payload?: { payload
       {[...PARTS].reverse().map((part) => (
         <p key={part.key} className="text-gray-600">{part.name} {money(row[part.key])}</p>
       ))}
-      {row.match > 0 && <p className="text-gray-600">Employer match on top {money(row.match)}</p>}
+      {row.match > 0 && <p className="text-gray-600">Employer match on top {money(row.match)}{row.matchLater > 0 ? `, ${money(row.matchLater)} of it paid next January` : ''}</p>}
     </div>
   );
 }
@@ -86,7 +86,7 @@ export default function PaycheckSection() {
               <Kpi
                 label="Saved through payroll"
                 value={percent((latest.retirement + latest.hsa) / latest.pay, 1)}
-                hint={`${moneyWhole(latest.retirement + latest.hsa)}, plus ${moneyWhole(latest.match)} match`}
+                hint={`${moneyWhole(latest.retirement + latest.hsa)}, plus ${moneyWhole(latest.match)} match${latest.matchLater > 0 ? ` (${moneyWhole(latest.matchLater)} paid next January)` : ''}`}
                 tone="good"
               />
               <Kpi label="Take-home" value={percent(latest.net / latest.pay, 1)} hint={`${moneyWhole(latest.net)} reached your bank`} />
@@ -153,7 +153,10 @@ export default function PaycheckSection() {
                       {moneyWhole(y.net)}
                       <span className="block text-xs text-gray-500">{y.pay > 0 ? percent(y.net / y.pay, 1) : ''}</span>
                     </td>
-                    <td className="px-1 py-1.5 text-gray-700 hidden sm:table-cell">{moneyWhole(y.match)}</td>
+                    <td className="px-1 py-1.5 text-gray-700 hidden sm:table-cell">
+                      {moneyWhole(y.match)}
+                      {y.matchLater > 0 && <span className="block text-xs text-gray-500">{moneyWhole(y.matchLater)} paid next Jan</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CopyX, Trash2 } from 'lucide-react';
-import { getPossibleDuplicates } from '../../db/features.js';
+import { getBrokenSplits, getPossibleDuplicates } from '../../db/features.js';
+import type { BrokenSplit } from '../../db/features.js';
 import { deleteTransaction } from '../../dbQueries.js';
 import { Empty, ErrorNote, Loading, Section } from '../planning/ui';
 import { errorMessage, money, secondaryButtonClass, useDbData, useMutation } from '../planning/shared';
@@ -19,6 +20,7 @@ const readDismissed = (): string[] => {
 };
 
 const loadPairs = (db: DbApi) => getPossibleDuplicates(db);
+const loadBroken = (db: DbApi) => getBrokenSplits(db);
 
 function Copy({ date, description, source }: { date: string; description: string; source: string | null }) {
   return (
@@ -31,6 +33,7 @@ function Copy({ date, description, source }: { date: string; description: string
 
 export default function DuplicatesSection() {
   const { data: pairs, isLoading, error: loadError } = useDbData(loadPairs, [] as DuplicatePair[]);
+  const { data: broken } = useDbData(loadBroken, [] as BrokenSplit[]);
   const mutate = useMutation();
   const [dismissed, setDismissed] = useState<string[]>(readDismissed);
   const [error, setError] = useState('');
@@ -72,6 +75,17 @@ export default function DuplicatesSection() {
       description="Same account and amount within a few days, from different files or identical rows. Delete the extra copy or keep both."
     >
       <ErrorNote message={loadError || error} />
+      {broken.length > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-1">
+          <p className="font-medium">Split payments missing a part</p>
+          {broken.map((b) => (
+            <p key={b.id} className="tabular-nums">
+              {b.date} · {b.description} · {money(b.amount)}: its parts add up to {money(b.parts)}, {money(b.missing)} short.
+            </p>
+          ))}
+          <p className="text-xs">Undo the split on the Transactions page and split it again to fix it.</p>
+        </div>
+      )}
       {isLoading && pairs.length === 0 ? (
         <Loading />
       ) : visible.length === 0 ? (

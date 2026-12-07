@@ -185,6 +185,15 @@ export function balanceOn(balances, date) {
   return round2(before.balance + (after.balance - before.balance) * share);
 }
 
+/**
+ * Accounts in a pasted page that are also outside accounts added to net worth, so they
+ * would count twice. `outsideNames` are the included outside accounts' names.
+ */
+export function doubleCountedAccounts(accounts, outsideNames) {
+  const outside = new Set([...outsideNames].map((name) => String(name).trim().toLowerCase()));
+  return (accounts ?? []).filter((a) => a.balance !== null && outside.has(String(a.name).trim().toLowerCase())).map((a) => a.name);
+}
+
 /** Recorded totals with the included outside accounts added on each date. */
 export function addOutsideAccounts(history, accounts) {
   const included = accounts.filter((a) => a.include);

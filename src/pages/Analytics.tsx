@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import SpendPacingChart, { type PacingData, type SpikeTransaction } from '../components/charts/SpendPacingChart';
 import LifestyleInflationDial from '../components/charts/LifestyleInflationDial';
 import { useDatabase } from '../useDatabase';
-import { getBudgets } from '../db/features.js';
+import { getBudgets, savingsRate } from '../db/features.js';
 import { getMatchRules, getPayslips, payrollByMonth } from '../db/payslips.js';
 import { Kpi } from '../components/planning/ui';
 import { money, moneyWhole, percent } from '../components/planning/shared';
@@ -624,9 +624,9 @@ export default function Analytics() {
     return {
       income,
       spent,
-      savingsRate: income > 0 ? (income - spent) / income : null,
+      savingsRate: income > 0 ? savingsRate(income, spent) : null,
       payroll,
-      withPayroll: income > 0 && payroll > 0 ? (income + payroll - spent) / (income + payroll) : null,
+      withPayroll: income > 0 && payroll > 0 ? savingsRate(income, spent, payroll) : null,
     };
   }, [trendData, payrollMonths]);
 

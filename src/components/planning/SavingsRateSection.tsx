@@ -3,7 +3,7 @@ import { PiggyBank } from 'lucide-react';
 import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { getMonthlySavingsRate, getYearSummary } from '../../db/features.js';
+import { getMonthlySavingsRate, getYearSummary, savingsRate } from '../../db/features.js';
 import { getMatchRules, getPayslips, payrollByMonth } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Loading, Section } from './ui';
 import { money, moneyWhole, monthLabel, percent, todayIso, useDbData } from './shared';
@@ -40,7 +40,7 @@ export default function SavingsRateSection() {
   const hasPayroll = Object.keys(data.payroll).length > 0;
   const counting = hasPayroll && withPayroll;
   const payrollIn = (month: string) => (counting ? data.payroll[month] ?? 0 : 0);
-  const rate = (income: number, spent: number, payroll: number) => (income + payroll > 0 ? (income + payroll - spent) / (income + payroll) : null);
+  const rate = savingsRate;
   const series = data.series.map((p) => {
     const payroll = payrollIn(p.month);
     return { ...p, payroll, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll) : null };

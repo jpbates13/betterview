@@ -4,7 +4,7 @@ import { makeDb } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { daysOld, parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
 import {
-  addOutsideAccounts, balanceOn, getCategoryOverrides, setCategoryOverride, getLoanOrigin, setLoanOrigin, getOutlookSettings, setOutlookSettings, getGoalExcludesHome, setGoalExcludesHome, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
+  addOutsideAccounts, balanceOn, doubleCountedAccounts, getCategoryOverrides, setCategoryOverride, getLoanOrigin, setLoanOrigin, getOutlookSettings, setOutlookSettings, getGoalExcludesHome, setGoalExcludesHome, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
   importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setAccountAddsToNetWorth, setNetWorthPoint,
 } from '../src/db/netWorth.js';
 
@@ -454,5 +454,12 @@ describe.skipIf(realPastes.length === 0)('real Fidelity pastes on this machine',
     expect(result).not.toBeNull();
     expect(result.accounts.length).toBeGreaterThan(0);
     expect(result.warnings).toEqual([]);
+  });
+});
+
+describe('doubleCountedAccounts', () => {
+  it('names pasted accounts that are also added as outside accounts', () => {
+    const accounts = [{ name: 'Sample Pension ', balance: 10 }, { name: 'Checking', balance: 5 }, { name: 'Old Plan', balance: null }];
+    expect(doubleCountedAccounts(accounts, ['sample pension', 'Old Plan'])).toEqual(['Sample Pension ']);
   });
 });

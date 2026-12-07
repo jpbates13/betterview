@@ -124,20 +124,8 @@ describe('tags and reimbursements', () => {
   });
 });
 
-describe('net worth', () => {
-  it('carries snapshots forward with later transactions', async () => {
-    const db = await freshDb();
-    await f.setAccountBalance(db, { account: 'Checking', date: '2026-01-31', balance: 1000 });
-    await f.setAccountBalance(db, { account: 'Card', date: '2026-01-31', balance: -200 });
-    await tx(db, '2026-02-10', 'PAYCHECK', 500, 'Income', 'Checking');
-    await tx(db, '2026-02-11', 'GROCER', -50, 'Food', 'Card');
-    const series = await f.getNetWorthSeries(db, { months: 2, today: '2026-02-28' });
-    expect(series.map((p) => [p.date, p.netWorth])).toEqual([['2026-01-31', 800], ['2026-02-28', 1250]]);
-  });
-});
-
-describe('year summary and export', () => {
-  it('summarises a year and exports CSV safely', async () => {
+describe('year summary', () => {
+  it('summarises a year', async () => {
     const db = await freshDb();
     await tx(db, '2026-01-15', 'PAYCHECK', 4000, 'Income');
     await tx(db, '2026-01-20', 'RENT', -1500, 'Housing');
@@ -145,8 +133,6 @@ describe('year summary and export', () => {
     const summary = await f.getYearSummary(db, 2026);
     expect(summary).toMatchObject({ income: 4000, netSpent: 1510 });
     expect(summary.savingsRate).toBeCloseTo(0.6225);
-    const csv = f.transactionsToCsv(await q.getTransactions(db));
-    expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
   });
 });
 

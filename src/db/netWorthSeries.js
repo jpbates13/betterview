@@ -160,16 +160,19 @@ export function viewTotals(point) {
 
 /**
  * Net worth with home equity (real estate less loans) taken out of every point. Snapshots
- * with account detail use their own; points between them a straight line from the ones
- * around them, and points before the first or after the last the nearest one's. With no
- * account detail anywhere, nothing can be taken out and the history comes back as is.
+ * that list accounts (or put an outside account under Real estate or Loans) use their own;
+ * points between them a straight line from the ones around them, and points before the
+ * first or after the last the nearest one's. Points before `since` (when the home was
+ * bought) had no home to take out. With no such snapshot, the history comes back as is.
  */
-export function withoutHomeEquity(history) {
+export function withoutHomeEquity(history, { since = null } = {}) {
+  const outsideEquity = (p) => Object.keys(p.outsideByAccount ?? {}).some((name) => ['Real estate', 'Loans'].includes(outsideBand(p, name)));
   const known = history
-    .filter((p) => p.accounts?.length || Object.keys(p.outsideByAccount ?? {}).length)
+    .filter((p) => p.accounts?.length || outsideEquity(p))
     .map((p) => ({ date: p.date, netWorth: viewTotals(p).equity }));
   if (known.length === 0) return history;
   return history.map((p) => {
+    if (since && p.date < since) return p;
     const equity = p.date <= known[0].date ? known[0].netWorth
       : p.date >= known[known.length - 1].date ? known[known.length - 1].netWorth
         : valueOn(known, p.date);
@@ -501,16 +504,19 @@ export function applyCategoryOverrides(point, overrides) {
   if (!point.categories?.length) return { ...point, accounts };
 
   const totals = new Map(point.categories.map((c) => [`${c.group}|${c.name}`, { ...c }]));
+  const created = new Set();
   for (const m of moved) {
     const from = totals.get(`${m.group}|${m.from}`);
     if (from) from.total = round2(from.total - m.balance);
     const key = `${m.group}|${m.to}`;
+    if (created.has(key)) continue;
     const to = totals.get(key);
     if (to) to.total = round2(to.total + m.balance);
     else {
-      // A category the page had no total for: total up every account now in it.
+      // A category the page had no total for: total up every account now in it, once.
       const sum = accounts.filter((a) => a.group === m.group && a.category === m.to).reduce((s, a) => s + (a.balance ?? 0), 0);
       totals.set(key, { group: m.group, name: m.to, total: round2(sum) });
+      created.add(key);
     }
   }
   // Drop a category the moves emptied out.
