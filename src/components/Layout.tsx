@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertTriangle, CalendarRange, Cloud, CloudOff, Database, Home, Landmark, Loader2, LogOut, PieChart,
-  RefreshCw, SlidersHorizontal, UploadCloud,
+  RefreshCw, SlidersHorizontal, Upload, UploadCloud,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useGoogleLogin } from '@react-oauth/google';
@@ -16,6 +16,7 @@ const navItems = [
   { name: 'Analytics', short: 'Analytics', path: '/analytics', icon: PieChart },
   { name: 'Planning', short: 'Planning', path: '/planning', icon: CalendarRange },
   { name: 'Net worth', short: 'Net worth', path: '/net-worth', icon: Landmark },
+  { name: 'Import', short: 'Import', path: '/import', icon: Upload },
   { name: 'Data & backups', short: 'Data', path: '/data', icon: Database },
 ];
 
@@ -178,7 +179,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </div>
 
         {/* Bottom tabs (phones) */}
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-white border-t border-gray-200 grid grid-cols-6 pb-[env(safe-area-inset-bottom)]">
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 bg-white border-t border-gray-200 grid grid-cols-7 pb-[env(safe-area-inset-bottom)]">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = location.pathname === item.path;
