@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, loanSchedule, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -235,5 +235,27 @@ describe('loanSchedule', () => {
   it('gives up without a month of history or with a balance that grew', () => {
     expect(loanSchedule({ originDate: '2025-01-01', amount: 300000, ratePct: 6, asOf: '2025-01-15', balance: 299000 })).toBeNull();
     expect(loanSchedule({ originDate: '2020-01-01', amount: 300000, ratePct: 6, asOf: '2025-01-01', balance: 500000 })).toBeNull();
+  });
+});
+
+describe('outside account categories', () => {
+  const base = snap('2026-01-31', { cash: 1000, invest: 5000, home: 200000, card: -300, loan: -150000, outside: 4000 });
+  const point = { ...base, outsideByAccount: { HSA: 4000, 'Car loan': -9000 }, outside: -5000, netWorth: base.netWorth - 9000 };
+
+  it('counts outside accounts as "Outside Fidelity" until you pick a category', () => {
+    expect(bandTotals(point)['Outside Fidelity']).toBe(-5000);
+    const [moved] = withOutsideCategories([point], { 'outside|HSA': 'Investments', 'outside|Car loan': 'Loans', 'Checking||Bank': 'Investments' });
+    const totals = bandTotals(moved);
+    expect(totals['Outside Fidelity']).toBeUndefined();
+    expect(totals.Investments).toBe(9000);
+    expect(totals.Loans).toBe(-159000);
+    expect(changeBetween(point, moved).accounts.find((a) => a.name === 'HSA')).toBeUndefined();
+    expect(viewTotals(moved).invested).toBe(viewTotals(point).invested + 4000);
+    expect(loanSeries([moved])[0]).toMatchObject({ value: 159000, accounts: [{ name: 'Mortgage', owed: 150000 }, { name: 'Car loan', owed: 9000 }] });
+  });
+
+  it('leaves history alone without outside overrides', () => {
+    const history = [point];
+    expect(withOutsideCategories(history, { 'Checking||Bank': 'Investments' })).toBe(history);
   });
 });

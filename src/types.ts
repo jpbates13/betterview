@@ -394,6 +394,8 @@ export interface NetWorthWithOutside extends NetWorthHistoryPoint {
   recorded: number;
   outside: number;
   outsideByAccount: Record<string, number>;
+  /** Categories you gave outside accounts; the rest count as "Outside Fidelity". */
+  outsideCategories?: Record<string, string>;
 }
 
 export interface TagSummary {

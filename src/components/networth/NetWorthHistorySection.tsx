@@ -5,7 +5,9 @@ import {
   addOutsideAccounts, deleteNetWorthPoint, getCategoryOverrides, getNetWorthHistory, getOutsideAccounts, importNetWorthPoints,
   pointBefore, saveNetWorthSnapshot, setCategoryOverride, setNetWorthPoint,
 } from '../../db/netWorth.js';
-import { applyCategoryOverrides } from '../../db/netWorthSeries.js';
+import {
+  applyCategoryOverrides, CATEGORY_CHOICES, outsideKey, withOutsideCategories,
+} from '../../db/netWorthSeries.js';
 import { parseFidelityNetWorth, parseNetWorthHistory } from '../../db/netWorthParser.js';
 import { Empty, ErrorNote, Kpi, Loading, Section, SuccessNote } from '../planning/ui';
 import {
@@ -64,7 +66,7 @@ export default function NetWorthHistorySection() {
       // Snapshots keep Fidelity's categories; the ones you picked are laid over them here.
       const overrides = await getCategoryOverrides(db);
       const history = (await getNetWorthHistory(db)).map((p) => applyCategoryOverrides(p, overrides));
-      return { history: addOutsideAccounts(history, await getOutsideAccounts(db)), overrides };
+      return { history: withOutsideCategories(addOutsideAccounts(history, await getOutsideAccounts(db)), overrides), overrides };
     },
     [],
   );
@@ -482,13 +484,26 @@ export default function NetWorthHistorySection() {
           {Object.keys(latestSnapshot.outsideByAccount).length > 0 && (
             <div className="mt-4 min-w-0">
               <div className="flex items-baseline justify-between border-b border-gray-200 pb-1 mb-1">
-                <h4 className="text-sm font-semibold text-gray-900">Outside Fidelity</h4>
+                <h4 className="text-sm font-semibold text-gray-900">Accounts outside Fidelity</h4>
                 <span className="tabular-nums text-sm font-semibold text-gray-900">{money(latestSnapshot.outside)}</span>
               </div>
               <ul className="divide-y divide-gray-100">
                 {Object.entries(latestSnapshot.outsideByAccount).map(([name, value]) => (
-                  <li key={name} className="py-1.5 flex items-start justify-between gap-3">
-                    <p className="text-sm text-gray-900 truncate">{name}</p>
+                  <li key={name} className="py-1.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm text-gray-900 truncate">{name}</p>
+                      <label className="flex items-center gap-2 text-xs text-gray-500">
+                        <span className="sr-only">Category for {name}</span>
+                        <select
+                          className="rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-xs text-gray-700"
+                          value={overrides[outsideKey(name)] ?? 'Outside Fidelity'}
+                          onChange={(e) => recategorize(outsideKey(name), e.target.value === 'Outside Fidelity' ? null : e.target.value)}
+                        >
+                          <option value="Outside Fidelity">Outside Fidelity</option>
+                          {CATEGORY_CHOICES[value < 0 ? 'liability' : 'asset'].map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </label>
+                    </div>
                     <p className={`tabular-nums text-sm ${value < 0 ? 'text-red-700' : 'text-gray-900'}`}>{money(value)}</p>
                   </li>
                 ))}
