@@ -321,3 +321,47 @@ export function amortize({ from, balance, ratePct, principalPerMonth, months = 6
   }
   return { points, reached: null, payment: round2(payment) };
 }
+
+// ── Category overrides ─────────────────────────────────────────────────────────
+/** The categories an account can be moved to, by group. */
+export const CATEGORY_CHOICES = {
+  asset: ['Cash equivalents', 'Investments', 'Real estate', 'Other assets'],
+  liability: ['Credit cards', 'Loans', 'Other debts'],
+};
+
+/**
+ * One snapshot with your chosen categories in place of Fidelity's. Each moved account
+ * keeps Fidelity's in `fidelityCategory`, and the page's category totals move with it.
+ * `overrides` maps accountKey to a category; one in the other group is ignored.
+ */
+export function applyCategoryOverrides(point, overrides) {
+  if (!overrides || !point.accounts?.length) return point;
+  const moved = [];
+  const accounts = point.accounts.map((a) => {
+    const to = overrides[accountKey(a)];
+    if (!to || to === a.category || !CATEGORY_CHOICES[a.group]?.includes(to)) return a;
+    moved.push({ group: a.group, from: a.category, to, balance: a.balance ?? 0 });
+    return { ...a, category: to, fidelityCategory: a.category };
+  });
+  if (moved.length === 0) return point;
+  if (!point.categories?.length) return { ...point, accounts };
+
+  const totals = new Map(point.categories.map((c) => [`${c.group}|${c.name}`, { ...c }]));
+  for (const m of moved) {
+    const from = totals.get(`${m.group}|${m.from}`);
+    if (from) from.total = round2(from.total - m.balance);
+    const key = `${m.group}|${m.to}`;
+    const to = totals.get(key);
+    if (to) to.total = round2(to.total + m.balance);
+    else {
+      // A category the page had no total for: total up every account now in it.
+      const sum = accounts.filter((a) => a.group === m.group && a.category === m.to).reduce((s, a) => s + (a.balance ?? 0), 0);
+      totals.set(key, { group: m.group, name: m.to, total: round2(sum) });
+    }
+  }
+  // Drop a category the moves emptied out.
+  const categories = [...totals.values()].filter((c) => (
+    Math.abs(c.total) >= 0.005 || accounts.some((a) => a.group === c.group && a.category === c.name)
+  ));
+  return { ...point, categories, accounts };
+}

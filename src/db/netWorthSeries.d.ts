@@ -1,4 +1,4 @@
-import type { NetWorthAccount, NetWorthHistoryPoint, NetWorthWithOutside } from '../types';
+import type { NetWorthAccount, NetWorthCategory, NetWorthHistoryPoint, NetWorthWithOutside } from '../types';
 
 type AnyPoint = NetWorthHistoryPoint | NetWorthWithOutside;
 
@@ -47,3 +47,5 @@ export function amortize(options: { from: string; balance: number; ratePct: numb
   reached: string | null;
   payment: number;
 };
+export const CATEGORY_CHOICES: { asset: string[]; liability: string[] };
+export function applyCategoryOverrides<T extends { accounts?: NetWorthAccount[]; categories?: NetWorthCategory[] }>(point: T, overrides: Record<string, string> | null | undefined): T;

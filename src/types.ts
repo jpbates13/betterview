@@ -352,6 +352,8 @@ export interface NetWorthAccount {
   /** How fresh Fidelity says the balance is: "Just now", "2 days ago", "09/12/2025". */
   updated: string;
   institution: string;
+  /** Fidelity's category, when you've moved the account to another one. */
+  fidelityCategory?: string;
 }
 
 export interface ParsedNetWorth {

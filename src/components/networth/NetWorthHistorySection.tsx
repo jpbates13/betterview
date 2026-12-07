@@ -2,9 +2,10 @@ import { useCallback, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ClipboardPaste, LineChart as LineChartIcon, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
-  addOutsideAccounts, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importNetWorthPoints, pointBefore,
-  saveNetWorthSnapshot, setNetWorthPoint,
+  addOutsideAccounts, deleteNetWorthPoint, getCategoryOverrides, getNetWorthHistory, getOutsideAccounts, importNetWorthPoints,
+  pointBefore, saveNetWorthSnapshot, setCategoryOverride, setNetWorthPoint,
 } from '../../db/netWorth.js';
+import { applyCategoryOverrides } from '../../db/netWorthSeries.js';
 import { parseFidelityNetWorth, parseNetWorthHistory } from '../../db/netWorthParser.js';
 import { Empty, ErrorNote, Kpi, Loading, Section, SuccessNote } from '../planning/ui';
 import {
@@ -59,11 +60,24 @@ export default function NetWorthHistorySection() {
   const today = todayIso();
   // Every total below includes the accounts outside Fidelity; `recorded` is the figure as saved.
   const load = useCallback(
-    async (db: DbApi) => addOutsideAccounts(await getNetWorthHistory(db), await getOutsideAccounts(db)),
+    async (db: DbApi) => {
+      // Snapshots keep Fidelity's categories; the ones you picked are laid over them here.
+      const overrides = await getCategoryOverrides(db);
+      const history = (await getNetWorthHistory(db)).map((p) => applyCategoryOverrides(p, overrides));
+      return { history: addOutsideAccounts(history, await getOutsideAccounts(db)), overrides };
+    },
     [],
   );
-  const { data: history, isLoading, error: loadError } = useDbData(load, [] as NetWorthWithOutside[]);
+  const { data: loaded, isLoading, error: loadError } = useDbData(load, { history: [] as NetWorthWithOutside[], overrides: {} as Record<string, string> });
+  const { history, overrides } = loaded;
   const mutate = useMutation();
+  const recategorize = async (key: string, category: string | null) => {
+    try {
+      await mutate((db) => setCategoryOverride(db, key, category));
+    } catch (err) {
+      setError(errorMessage(err, 'Could not change the category.'));
+    }
+  };
 
   const [panel, setPanel] = useState<Panel>(null);
   const [error, setError] = useState('');
@@ -256,7 +270,11 @@ export default function NetWorthHistorySection() {
                     Not refreshed in over 30 days: {parsed.stale?.map((a) => `${a.name} (${a.updated})`).join(', ')}. Their old balances are counted as is.
                   </p>
                 )}
-                <AccountBreakdown categories={parsed.categories} accounts={parsed.accounts} />
+                {(() => {
+                  // Saved as Fidelity has it; shown with your categories.
+                  const shown = applyCategoryOverrides(parsed, overrides);
+                  return <AccountBreakdown categories={shown.categories} accounts={shown.accounts} />;
+                })()}
                 {parsed.mismatched && parsed.accounts.length > 0 && (
                   <p className="text-sm text-gray-700">
                     The accounts don't match the page's totals, so the paste may be cut off. Copy the whole page again, or save just the total.
@@ -452,6 +470,7 @@ export default function NetWorthHistorySection() {
             assets={latestSnapshot.assets}
             liabilities={latestSnapshot.liabilities}
             history={history}
+            onRecategorize={recategorize}
           />
           {latestSnapshot.accounts
             .filter((a) => a.balance !== null && Object.keys(latestSnapshot.outsideByAccount).some((n) => n.trim().toLowerCase() === a.name.trim().toLowerCase()))

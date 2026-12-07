@@ -255,3 +255,33 @@ export async function setLoanRate(db, rate) {
   }
   await saveDbToBrowser(db);
 }
+
+// ── Your categories for accounts, applied over Fidelity's on every snapshot ───────
+const CATEGORY_KEY = 'net_worth_category_overrides';
+
+/** { [accountKey]: category } for accounts you've moved to another category. */
+export async function getCategoryOverrides(db) {
+  await bootstrapSchema(db);
+  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(CATEGORY_KEY));
+  try {
+    const value = row ? JSON.parse(row.value) : {};
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Puts an account in `category`; null puts it back in Fidelity's category. */
+export async function setCategoryOverride(db, key, category) {
+  const overrides = await getCategoryOverrides(db);
+  if (category) overrides[key] = String(category);
+  else delete overrides[key];
+  if (Object.keys(overrides).length === 0) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(CATEGORY_KEY));
+  else {
+    await db.exec(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+      binds(CATEGORY_KEY, JSON.stringify(overrides)),
+    );
+  }
+  await saveDbToBrowser(db);
+}

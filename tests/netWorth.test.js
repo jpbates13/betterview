@@ -4,7 +4,7 @@ import { makeDb } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { daysOld, parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
 import {
-  addOutsideAccounts, balanceOn, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
+  addOutsideAccounts, balanceOn, getCategoryOverrides, setCategoryOverride, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
   importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setAccountAddsToNetWorth, setNetWorthPoint,
 } from '../src/db/netWorth.js';
 
@@ -340,6 +340,20 @@ describe('net worth goal', () => {
     await expect(setNetWorthGoal(db, { amount: 'lots' })).rejects.toThrow(/goal amount/);
     await setNetWorthGoal(db, null);
     expect(await getNetWorthGoal(db)).toBeNull();
+  });
+});
+
+describe('category overrides', () => {
+  it('keeps your categories apart from what each paste saves', async () => {
+    const db = await freshDb();
+    expect(await getCategoryOverrides(db)).toEqual({});
+    await setCategoryOverride(db, 'Checking|1234|Bank', 'Investments');
+    await setCategoryOverride(db, 'Card|9|Bank', 'Other debts');
+    expect(await getCategoryOverrides(db)).toEqual({ 'Checking|1234|Bank': 'Investments', 'Card|9|Bank': 'Other debts' });
+    await setCategoryOverride(db, 'Card|9|Bank', null);
+    expect(await getCategoryOverrides(db)).toEqual({ 'Checking|1234|Bank': 'Investments' });
+    await setCategoryOverride(db, 'Checking|1234|Bank', null);
+    expect(await getCategoryOverrides(db)).toEqual({});
   });
 });
 
