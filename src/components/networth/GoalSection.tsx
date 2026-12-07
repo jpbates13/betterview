@@ -3,13 +3,13 @@ import type { FormEvent } from 'react';
 import { Target } from 'lucide-react';
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
-  getGoalExcludesHome, getNetWorthGoal, getOutlookSettings, setGoalExcludesHome, setNetWorthGoal, setOutlookSettings,
+  getGoalExcludesHome, getLoanOrigin, getLoanRate, getNetWorthGoal, getOutlookSettings, setGoalExcludesHome, setNetWorthGoal, setOutlookSettings,
 } from '../../db/netWorth.js';
 import type { OutlookSettings } from '../../db/netWorth.js';
 import {
-  DEFAULT_RETURNS, growthOutlook, loanSeries, trendPerMonth, viewTotals, withoutHomeEquity,
+  DEFAULT_RETURNS, growthOutlook, loanSchedule, loanSeries, trendPerMonth, viewTotals, withoutHomeEquity,
 } from '../../db/netWorthSeries.js';
-import { getMonthlySavingsRate } from '../../db/features.js';
+import { getMonthlySavingsRate, getSplitSetAside } from '../../db/features.js';
 import { getMatchRules, getPayslips, payrollPerMonth } from '../../db/payslips.js';
 import { ErrorNote, Kpi, Section } from '../planning/ui';
 import {
@@ -48,8 +48,10 @@ const LEVEL_NAMES: Record<Level, string> = { low: 'Pessimistic', mid: 'Realistic
 export default function GoalSection({ history: allHistory }: { history: NetWorthWithOutside[] }) {
   const today = todayIso();
   const load = useCallback(async (db: DbApi) => {
-    const months = await getMonthlySavingsRate(db, { months: 12, today });
+    // The last 12 full months: this month isn't over, so its income may not be in yet.
+    const months = (await getMonthlySavingsRate(db, { months: 13, today })).slice(0, -1);
     const withTransactions = months.filter((m) => m.income > 0 || m.spent > 0);
+    const end = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, 0)).toISOString().slice(0, 10);
     return {
       goal: await getNetWorthGoal(db),
       settings: await getOutlookSettings(db),
@@ -59,14 +61,20 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
         ? { perMonth: withTransactions.reduce((sum, m) => sum + m.saved, 0) / withTransactions.length, months: withTransactions.length }
         : null,
       payroll: payrollPerMonth(await getPayslips(db), await getMatchRules(db)),
+      // Extra principal a split payment already moved out of spending (so it's in the
+      // transaction saving above).
+      setAside: months.length ? await getSplitSetAside(db, { start: `${months[0].month}-01`, end }) : null,
+      loan: { origin: await getLoanOrigin(db), rate: await getLoanRate(db) },
     };
   }, [today]);
-  const { data: { goal, settings, excludeHome, fromTransactions, payroll }, error: loadError } = useDbData(load, {
+  const { data: { goal, settings, excludeHome, fromTransactions, payroll, setAside, loan }, error: loadError } = useDbData(load, {
     goal: null as { amount: number; label: string } | null,
     settings: null as OutlookSettings | null,
     excludeHome: false,
     fromTransactions: null as { perMonth: number; months: number } | null,
     payroll: null as ReturnType<typeof payrollPerMonth>,
+    setAside: null as { perMonth: number; months: number; description: string } | null,
+    loan: { origin: null, rate: null } as { origin: Awaited<ReturnType<typeof getLoanOrigin>>; rate: number | null },
   });
   // Everything below runs on this series: net worth, or net worth less home equity.
   const hasHome = useMemo(() => allHistory.some((p) => Math.abs(viewTotals(p).equity) >= 1), [allHistory]);
@@ -98,15 +106,28 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
     const snapshot = [...history].reverse().find((p) => p.accounts.length > 0 || Object.keys(p.outsideByAccount).length > 0);
     return snapshot ? Math.max(0, viewTotals(snapshot).invested) : 0;
   }, [history]);
-  // Mortgage principal is saving too, though the whole payment shows as spending.
+  // Mortgage principal is saving too, though the payment shows as spending. With the
+  // loan's start and rate, that's the scheduled principal in this month's payment (extra
+  // principal you pay is already saving in your transactions). Without them, it's the
+  // paydown trend less any extra principal a split payment already set aside.
   const principal = useMemo(() => {
-    if (excludeHome && hasHome) return 0;
-    const paydown = trendPerMonth(loanSeries(allHistory));
-    return paydown !== null && paydown < 0 ? -paydown : 0;
-  }, [allHistory, excludeHome, hasHome]);
+    if (excludeHome && hasHome) return { amount: 0, scheduled: false };
+    const owed = loanSeries(allHistory);
+    const now = owed[owed.length - 1];
+    if (now && now.value > 0 && loan.origin && loan.rate !== null) {
+      const schedule = loanSchedule({
+        originDate: loan.origin.date, amount: loan.origin.amount, ratePct: loan.rate, asOf: now.date, balance: now.value,
+        termMonths: loan.origin.termYears ? loan.origin.termYears * 12 : null,
+      });
+      if (schedule) return { amount: Math.max(0, schedule.payment - (now.value * loan.rate) / 1200), scheduled: true };
+    }
+    const paydown = trendPerMonth(owed);
+    if (paydown === null || paydown >= 0) return { amount: 0, scheduled: false };
+    return { amount: Math.max(0, -paydown - (setAside?.perMonth ?? 0)), scheduled: false };
+  }, [allHistory, excludeHome, hasHome, setAside, loan]);
   // The saving a blank field uses: transactions, payroll and principal when there are
   // transactions to go on; otherwise the outlook estimates it from your pace.
-  const baseSaving = fromTransactions ? fromTransactions.perMonth + (payroll?.total ?? 0) + principal : null;
+  const baseSaving = fromTransactions ? fromTransactions.perMonth + (payroll?.total ?? 0) + principal.amount : null;
   const outlook = useMemo(() => {
     if (!latest || pace === null) return null;
     const target = goal && goal.amount > latest.netWorth ? goal.amount : null;
@@ -304,7 +325,9 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
                 ? [
                   `${signedWhole(fromTransactions.perMonth)} from take-home pay (income less spending, ${fromTransactions.months}-month average)`,
                   payroll ? `${moneyWhole(payroll.total)} payroll retirement, HSA and match (payslip of ${monthYear(payroll.asOf)})` : 'no payslip yet for payroll retirement (Savings tab)',
-                  principal ? `${moneyWhole(principal)} mortgage principal` : null,
+                  principal.amount
+                    ? `${moneyWhole(principal.amount)} ${principal.scheduled ? 'scheduled mortgage principal (extra principal is already in your transactions)' : `mortgage principal${setAside ? ` beyond the ${moneyWhole(setAside.perMonth)}/mo extra already set aside` : ''}`}`
+                    : null,
                 ].filter(Boolean).join(' + ') + '.'
                 : `today's trend less ${returns.mid}% growth, which counts any better return as saving. Add transactions and a payslip for a real figure.`}
             </p>

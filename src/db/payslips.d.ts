@@ -50,3 +50,4 @@ export interface PaycheckRow {
   key: string; paychecks: number; pay: number; taxes: number; retirement: number; hsa: number; other: number; net: number; match: number;
 }
 export function paycheckBreakdown(payslips: Payslip[], rules: MatchRule[], options?: { by?: 'month' | 'year' }): { rows: PaycheckRow[]; missing: number };
+export function getFirstTransactionDate(db: DbApi): Promise<string | null>;

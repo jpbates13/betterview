@@ -113,6 +113,18 @@ describe('the match and payroll saving', () => {
     expect(paycheckBreakdown([p], rules, { by: 'year' }).rows[0]).toMatchObject({ key: '2026', pay: 1999 });
   });
 
+  it('adds up the match paycheck by paycheck when the whole year is saved', () => {
+    const slip = (payDate, n) => ({
+      id: payDate, payDate, periodStart: null, periodEnd: null, periods: 26, salary: null, net: null,
+      gross: { current: 1000, ytd: 1000 * n }, retirement: { current: 100, ytd: 100 * n }, hsa: { current: 0, ytd: 0 },
+    });
+    const changed = [{ from: '2026-01-01', rate: 50, upTo: 8, guaranteed: 0 }, { from: '2026-07-01', rate: 100, upTo: 5, guaranteed: 0 }];
+    // 50% of 8% on the June paycheck (40), then 100% of 5% on July's (50).
+    expect(payrollByYear([slip('2026-06-19', 1), slip('2026-07-03', 2)], changed)[0].match).toBe(90);
+    // With only the July payslip, the July rule covers its year to date.
+    expect(payrollByYear([slip('2026-07-03', 2)], changed)[0].match).toBe(100);
+  });
+
   it('counts a guaranteed share paid the next January in that January', () => {
     const p = parsePayslip(text);
     const january = [rules[0], { ...rules[1], paid: 'january' }];

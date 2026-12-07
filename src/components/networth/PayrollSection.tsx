@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Briefcase, ClipboardPaste, Plus, Trash2, X } from 'lucide-react';
 import {
-  checkPayslips, deletePayslip, getDeposits, getMatchRules, getPayslips, matchDeposits, parsePayslips, payrollByYear,
+  checkPayslips, deletePayslip, getDeposits, getFirstTransactionDate, getMatchRules, getPayslips, matchDeposits, parsePayslips, payrollByYear,
   payrollPerMonth, savePayslips, setMatchRules,
 } from '../../db/payslips.js';
 import type { MatchRule, Payslip } from '../../db/payslips.js';
@@ -25,13 +25,16 @@ type RuleDraft = { from: string; rate: string; upTo: string; guaranteed: string;
 export default function PayrollSection() {
   const load = useCallback(async (db: DbApi) => {
     const payslips = await getPayslips(db);
-    const deposits = payslips.length
-      ? await getDeposits(db, { start: payslips[0].payDate.slice(0, 10), end: `${payslips[payslips.length - 1].payDate.slice(0, 10)}~` })
+    // Only paychecks from when your transactions start can have a deposit to match.
+    const since = await getFirstTransactionDate(db);
+    const checkable = since ? payslips.filter((p) => p.payDate >= since) : [];
+    const deposits = checkable.length
+      ? await getDeposits(db, { start: since ?? '', end: `${checkable[checkable.length - 1].payDate.slice(0, 10)}~` })
       : [];
-    return { payslips, rules: await getMatchRules(db), deposits: matchDeposits(payslips, deposits) };
+    return { payslips, rules: await getMatchRules(db), deposits: { ...matchDeposits(checkable, deposits), since } };
   }, []);
   const { data: { payslips, rules, deposits }, error: loadError } = useDbData(load, {
-    payslips: [] as Payslip[], rules: [] as MatchRule[], deposits: { matched: [], unmatched: [] } as ReturnType<typeof matchDeposits>,
+    payslips: [] as Payslip[], rules: [] as MatchRule[], deposits: { matched: [], unmatched: [], since: null } as ReturnType<typeof matchDeposits> & { since: string | null },
   });
   const mutate = useMutation();
   const [error, setError] = useState('');
@@ -270,7 +273,10 @@ export default function PayrollSection() {
           <h3 className="text-sm font-semibold text-gray-700 mb-1">Saved payslips</h3>
           {deposits.matched.length + deposits.unmatched.length > 0 && (
             <p className="text-xs text-gray-500 mb-1">
-              {deposits.matched.length} of {deposits.matched.length + deposits.unmatched.length} paychecks match a deposit of the same net pay in your transactions.
+              {deposits.matched.length} of {deposits.matched.length + deposits.unmatched.length} paychecks
+              {deposits.since && deposits.since > payslips[0].payDate ? ` since your transactions start (${dateLabel(deposits.since)})` : ''}
+              {' '}match a deposit of the same net pay in your transactions
+              {deposits.unmatched.length > 0 && deposits.unmatched.length <= 5 ? `; no deposit found for ${deposits.unmatched.map((d) => dateLabel(d.split('#')[0])).join(', ')}` : ''}.
             </p>
           )}
           <ul className="divide-y divide-gray-100">

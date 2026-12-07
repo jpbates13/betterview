@@ -80,3 +80,4 @@ export function suggestReimbursementLinks(
   creditId: number,
   options?: { days?: number; limit?: number },
 ): Promise<ReimbursementSuggestion[]>;
+export function getSplitSetAside(db: DbApi, range: { start: string; end: string }): Promise<{ perMonth: number; months: number; description: string } | null>;
