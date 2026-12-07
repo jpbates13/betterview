@@ -1,7 +1,9 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { money } from '../planning/shared';
-import type { NetWorthAccount, NetWorthCategory } from '../../types';
-
-const accountKey = (a: NetWorthAccount) => `${a.name}|${a.mask}|${a.institution}`;
+import { accountKey } from '../../db/netWorthSeries.js';
+import type { NetWorthAccount, NetWorthCategory, NetWorthWithOutside } from '../../types';
+import AccountHistory from './AccountHistory';
 
 const GROUPS = [
   { group: 'asset', label: 'Assets' },
@@ -15,13 +17,17 @@ export default function AccountBreakdown({
   previous,
   assets,
   liabilities,
+  history,
 }: {
   categories: NetWorthCategory[];
   accounts: NetWorthAccount[];
   previous?: NetWorthAccount[];
   assets?: number | null;
   liabilities?: number | null;
+  /** When given, each account opens its balance history. */
+  history?: NetWorthWithOutside[];
 }) {
+  const [open, setOpen] = useState<string | null>(null);
   const previousByKey = new Map((previous ?? []).map((a) => [accountKey(a), a]));
   const groupTotals = { asset: assets, liability: liabilities };
 
@@ -63,22 +69,45 @@ export default function AccountBreakdown({
                         : null;
                       const detail = [a.type, a.mask && `••${a.mask}`, a.institution].filter(Boolean).join(' · ');
                       return (
-                        <li key={accountKey(a)} className="py-1.5 flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-sm text-gray-900 truncate">{a.name}</p>
-                            <p className="text-xs text-gray-500 truncate">{detail}{a.updated ? ` · ${a.updated}` : ''}</p>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <p className={`tabular-nums text-sm ${a.balance !== null && a.balance < 0 ? 'text-red-700' : 'text-gray-900'}`}>
-                              {a.balance === null ? 'Not available' : money(a.balance)}
-                            </p>
-                            {change !== null && Math.abs(change) >= 0.005 && (
-                              <p className={`tabular-nums text-xs ${change >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                                {change >= 0 ? '+' : '−'}{money(Math.abs(change))}
-                              </p>
-                            )}
-                            {previous && !before && <p className="text-xs text-gray-500">New</p>}
-                          </div>
+                        <li key={accountKey(a)}>
+                          {(() => {
+                            const body = (
+                              <>
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-sm text-gray-900 truncate">{a.name}</p>
+                                    <p className="text-xs text-gray-500 truncate">{detail}{a.updated ? ` · ${a.updated}` : ''}</p>
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <p className={`tabular-nums text-sm ${a.balance !== null && a.balance < 0 ? 'text-red-700' : 'text-gray-900'}`}>
+                                      {a.balance === null ? 'Not available' : money(a.balance)}
+                                    </p>
+                                    {change !== null && Math.abs(change) >= 0.005 && (
+                                      <p className={`tabular-nums text-xs ${change >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                                        {change >= 0 ? '+' : '−'}{money(Math.abs(change))}
+                                      </p>
+                                    )}
+                                    {previous && !before && <p className="text-xs text-gray-500">New</p>}
+                                  </div>
+                              </>
+                            );
+                            if (!history) return <div className="py-1.5 flex items-start justify-between gap-3">{body}</div>;
+                            const isOpen = open === accountKey(a);
+                            const Chevron = isOpen ? ChevronDown : ChevronRight;
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  className="w-full text-left py-1.5 flex items-start justify-between gap-3 hover:bg-gray-50 rounded"
+                                  aria-expanded={isOpen}
+                                  onClick={() => setOpen(isOpen ? null : accountKey(a))}
+                                >
+                                  <Chevron className="h-4 w-4 mt-0.5 shrink-0 text-gray-400" aria-hidden="true" />
+                                  {body}
+                                </button>
+                                {isOpen && <AccountHistory history={history} accountKey={accountKey(a)} />}
+                              </>
+                            );
+                          })()}
                         </li>
                       );
                     })}

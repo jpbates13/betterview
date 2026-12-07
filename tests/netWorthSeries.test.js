@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import {
+  accountSeries, amortize, bandTotals, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  valueOn, viewTotals, yearSummaries,
+} from '../src/db/netWorthSeries.js';
+
+const acct = (category, name, balance, group = 'asset') => ({ group, category, name, balance, type: '', mask: '', updated: '', institution: 'Bank' });
+
+const snap = (date, { cash, invest, home, card, loan, outside = 0 }) => ({
+  date,
+  source: 'fidelity',
+  netWorth: cash + invest + home + card + loan + outside,
+  outside,
+  outsideByAccount: outside ? { HSA: outside } : {},
+  categories: [
+    { group: 'asset', name: 'Cash equivalents', total: cash },
+    { group: 'asset', name: 'Investments', total: invest },
+    { group: 'asset', name: 'Real estate', total: home },
+    { group: 'liability', name: 'Credit cards', total: card },
+    { group: 'liability', name: 'Loans', total: loan },
+  ],
+  accounts: [
+    acct('Cash equivalents', 'Checking', cash),
+    acct('Investments', 'Brokerage 1', invest),
+    acct('Real estate', 'Home', home),
+    acct('Credit cards', 'Card 1', card, 'liability'),
+    acct('Loans', 'Mortgage', loan, 'liability'),
+  ],
+});
+
+const a = snap('2026-01-01', { cash: 1000, invest: 10000, home: 100000, card: -50, loan: -80000, outside: 500 });
+const b = snap('2026-04-01', { cash: 1500, invest: 12000, home: 100000, card: -150, loan: -79000, outside: 600 });
+const manual = { date: '2026-02-01', source: 'manual', netWorth: 32000, categories: [], accounts: [] };
+
+describe('net worth series', () => {
+  it('totals a snapshot by category, with outside accounts as their own band', () => {
+    expect(bandTotals(a)).toEqual({
+      'Cash equivalents': 1000, Investments: 10000, 'Real estate': 100000, 'Credit cards': -50, Loans: -80000, 'Outside Fidelity': 500,
+    });
+  });
+
+  it('files unknown categories under other assets or debts, and uses accounts when a category has no total', () => {
+    const point = {
+      categories: [{ group: 'asset', name: 'Vehicles', total: 9000 }],
+      accounts: [acct('Crypto', 'Coins', 300), acct('Crypto', 'More coins', 200), acct('Personal loans', 'Loan', -1000, 'liability')],
+    };
+    expect(bandTotals(point)).toEqual({ 'Other assets': 9500, 'Other debts': -1000 });
+  });
+
+  it('charts only snapshots and drops bands that are always zero', () => {
+    const { bands, rows } = categorySeries([a, manual, b]);
+    expect(rows.map((r) => r.date)).toEqual(['2026-01-01', '2026-04-01']);
+    expect(bands.map((x) => x.key)).toEqual(['Cash equivalents', 'Investments', 'Real estate', 'Outside Fidelity', 'Credit cards', 'Loans']);
+    expect(rows[1]).toMatchObject({ Investments: 12000, Loans: -79000, netWorth: b.netWorth });
+  });
+
+  it('breaks the change between two snapshots down by category and account', () => {
+    const result = changeBetween(a, b);
+    expect(result.total).toBe(b.netWorth - a.netWorth);
+    expect(result.bands.map((x) => [x.key, x.change])).toEqual([
+      ['Cash equivalents', 500], ['Investments', 2000], ['Outside Fidelity', 100], ['Credit cards', -100], ['Loans', 1000],
+    ]);
+    expect(result.bands.reduce((s, x) => s + x.change, 0)).toBe(result.total);
+    expect(result.accounts.map((x) => [x.name, x.change])).toEqual([
+      ['Brokerage 1', 2000], ['Mortgage', 1000], ['Checking', 500], ['Card 1', -100], ['HSA', 100],
+    ]);
+  });
+
+  it('counts an account that appears or disappears from zero', () => {
+    const c = { ...b, accounts: [...b.accounts.filter((x) => x.name !== 'Card 1'), acct('Investments', 'New IRA', 700)] };
+    const byName = Object.fromEntries(changeBetween(b, c).accounts.map((x) => [x.name, x]));
+    expect(byName['New IRA']).toMatchObject({ before: null, after: 700, change: 700 });
+    expect(byName['Card 1']).toMatchObject({ before: -150, after: null, change: 150 });
+  });
+
+  it("follows one account's balance across snapshots", () => {
+    expect(accountSeries([a, manual, b], 'Brokerage 1||Bank')).toEqual([
+      { date: '2026-01-01', balance: 10000 }, { date: '2026-04-01', balance: 12000 },
+    ]);
+    expect(accountSeries([a, b], 'outside|HSA')).toEqual([
+      { date: '2026-01-01', balance: 500 }, { date: '2026-04-01', balance: 600 },
+    ]);
+  });
+
+  it('works out where each chart range starts', () => {
+    expect(rangeStart('2026-12-07', '1m')).toBe('2026-11-07');
+    expect(rangeStart('2026-12-07', 'ytd')).toBe('2026-01-01');
+    expect(rangeStart('2026-12-07', '5y')).toBe('2021-12-07');
+    expect(rangeStart('2026-12-07', 'all')).toBeNull();
+  });
+});
+
+describe('net worth views and months', () => {
+  it('counts liquid net worth, home equity and investments', () => {
+    const point = {
+      accounts: [
+        acct('Cash equivalents', 'Checking', 1000),
+        acct('Investments', 'Brokerage 1', 5000),
+        { ...acct('Investments', 'ROTH IRA', 7000), type: 'Brokerage' },
+        { ...acct('Investments', 'Acme 401(K) Plan', 9000), type: 'Defined contributions' },
+        acct('Real estate', 'Home', 100000),
+        acct('Credit cards', 'Card 1', -200, 'liability'),
+        acct('Loans', 'Mortgage', -80000, 'liability'),
+      ],
+      outsideByAccount: { 'Example HSA': 3000, 'Savings bond': 400 },
+    };
+    expect(viewTotals(point)).toEqual({ liquid: 6200, equity: 20000, invested: 21000 });
+  });
+
+  it('reads net worth on any date between recorded points', () => {
+    const history = [{ date: '2026-01-01', netWorth: 100 }, { date: '2026-01-11', netWorth: 200 }];
+    expect(valueOn(history, '2026-01-06')).toBe(150);
+    expect(valueOn(history, '2026-01-11')).toBe(200);
+    expect(valueOn(history, '2025-12-31')).toBeNull();
+  });
+
+  it('splits each month into savings and everything else, and sums years', () => {
+    const history = [
+      { date: '2025-11-30', netWorth: 1000 },
+      { date: '2025-12-31', netWorth: 1500 },
+      { date: '2026-01-31', netWorth: 1400 },
+      { date: '2026-02-28', netWorth: 2000 },
+    ];
+    const months = monthlyChanges(history, { '2025-12': 300, '2026-01': 200 });
+    expect(months).toEqual([
+      { month: '2025-12', end: 1500, change: 500, saved: 300, growth: 200 },
+      { month: '2026-01', end: 1400, change: -100, saved: 200, growth: -300 },
+      { month: '2026-02', end: 2000, change: 600, saved: null, growth: null },
+    ]);
+    const [y2026, y2025] = yearSummaries(history, { '2025-12': 300, '2026-01': 200 });
+    expect(y2026).toMatchObject({ year: 2026, start: 1500, end: 2000, change: 500, saved: 200, growth: -300, monthsCovered: 2 });
+    expect(y2026.best.month).toBe('2026-02');
+    expect(y2026.worst.month).toBe('2026-01');
+    expect(y2025).toMatchObject({ year: 2025, start: 1000, end: 1500, change: 500, changePct: 0.5 });
+  });
+});
+
+describe('trends, goals and loans', () => {
+  it('finds the pace of the last year by least squares', () => {
+    const points = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => ({
+      date: new Date(Date.UTC(2025, m, 1)).toISOString().slice(0, 10), value: 1000 + m * 500 + (m === 6 ? 2000 : 0),
+    }));
+    const pace = trendPerMonth(points);
+    expect(pace).toBeGreaterThan(480);
+    expect(pace).toBeLessThan(520);
+    expect(trendPerMonth(points.slice(0, 1))).toBeNull();
+  });
+
+  it('projects forward and finds when a target is reached', () => {
+    const { reached, points } = project({ from: '2026-01-31', value: 1000, perMonth: 250, target: 2000 });
+    expect(reached).toBe('2026-05-31');
+    expect(points.at(-1)).toEqual({ date: '2026-05-31', value: 2000 });
+    expect(project({ from: '2026-01-31', value: 1000, perMonth: -10, target: 2000, months: 12 }).reached).toBeNull();
+    expect(project({ from: '2026-01-31', value: 5000, perMonth: 10, target: 2000 }).reached).toBeNull();
+    expect(project({ from: '2026-01-31', value: 900, perMonth: -300, target: 0 }).reached).toBe('2026-04-30');
+  });
+
+  it('pays a loan off on schedule from its rate and current principal paydown', () => {
+    // A 30-year $200,000 loan at 6% pays $1,199.10 a month; $199.10 of the first goes to principal.
+    const { reached, payment, points } = amortize({ from: '2026-01-01', balance: 200000, ratePct: 6, principalPerMonth: 199.10105 });
+    expect(payment).toBeCloseTo(1199.1, 1);
+    expect(points.length).toBe(360);
+    expect(reached).toBe('2056-01-01');
+    expect(amortize({ from: '2026-01-01', balance: 200000, ratePct: 6, principalPerMonth: 0 }).reached).toBeNull();
+  });
+
+  it('sums what is owed on loans per snapshot', () => {
+    expect(loanSeries([a, manual, b])).toEqual([
+      { date: '2026-01-01', value: 80000, accounts: [{ name: 'Mortgage', owed: 80000 }] },
+      { date: '2026-04-01', value: 79000, accounts: [{ name: 'Mortgage', owed: 79000 }] },
+    ]);
+  });
+});

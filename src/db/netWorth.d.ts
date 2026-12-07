@@ -21,3 +21,7 @@ export function importAccountBalances(
 ): Promise<number>;
 export function balanceOn(balances: ReadonlyArray<{ date: string; balance: number }>, date: string): number | null;
 export function addOutsideAccounts(history: ReadonlyArray<NetWorthHistoryPoint>, accounts: ReadonlyArray<OutsideAccount>): NetWorthWithOutside[];
+export function getNetWorthGoal(db: DbApi): Promise<{ amount: number; label: string } | null>;
+export function setNetWorthGoal(db: DbApi, goal: { amount: number | string; label?: string } | null): Promise<void>;
+export function getLoanRate(db: DbApi): Promise<number | null>;
+export function setLoanRate(db: DbApi, rate: number | string | null): Promise<void>;

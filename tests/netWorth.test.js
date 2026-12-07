@@ -1,10 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { makeDb } from './testDb.js';
 import * as q from '../src/dbQueries.js';
-import { parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
+import { daysOld, parseFidelityNetWorth, parseHistoryJson, parseNetWorthHistory } from '../src/db/netWorthParser.js';
 import {
-  addOutsideAccounts, balanceOn, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
+  addOutsideAccounts, balanceOn, getNetWorthGoal, setNetWorthGoal, deleteNetWorthPoint, getNetWorthHistory, getOutsideAccounts, importAccountBalances,
   importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setAccountAddsToNetWorth, setNetWorthPoint,
 } from '../src/db/netWorth.js';
 
@@ -328,5 +328,76 @@ describe('accounts outside Fidelity', () => {
     await setAccountAddsToNetWorth(db, 'Pension', false);
     [pension] = await getOutsideAccounts(db);
     expect(pension.include).toBe(false);
+  });
+});
+
+describe('net worth goal', () => {
+  it('saves, reads and clears the goal', async () => {
+    const db = await freshDb();
+    expect(await getNetWorthGoal(db)).toBeNull();
+    await setNetWorthGoal(db, { amount: '$500,000', label: 'Half a million' });
+    expect(await getNetWorthGoal(db)).toEqual({ amount: 500000, label: 'Half a million' });
+    await expect(setNetWorthGoal(db, { amount: 'lots' })).rejects.toThrow(/goal amount/);
+    await setNetWorthGoal(db, null);
+    expect(await getNetWorthGoal(db)).toBeNull();
+  });
+});
+
+describe('Fidelity paste safeguards', () => {
+  it('never takes the debt paydown date as the snapshot date', () => {
+    const noDate = parseFidelityNetWorth(pageDec2026.replace('As of Dec-03-2026\n', ''), { today: '2099-01-01' });
+    // Falls back to the breakdown's time-stamped date, not "Debt paydown / As of Nov-27-2026".
+    expect(noDate.date).toBe('2026-12-03');
+    const neither = parseFidelityNetWorth(pageDec2026.replace('As of Dec-03-2026\n', '').replace(/As of 06:55 p\.m\. ET Dec-03-2026\n/, ''), { today: '2099-01-01' });
+    expect(neither.date).toBe('2099-01-01');
+    expect(neither.warnings[0]).toMatch(/No "As of" date/);
+  });
+
+  it('flags a cut-off paste as not adding up', () => {
+    const cut = parseFidelityNetWorth(pageDec2026.slice(0, pageDec2026.indexOf('Real estate$')));
+    expect(cut.mismatched).toBe(true);
+    expect(cut.warnings.join(' ')).toMatch(/Asset accounts add up to/);
+    expect(parsed2026().mismatched).toBe(false);
+  });
+
+  it('checks each category total against its accounts', () => {
+    const moved = parseFidelityNetWorth(pageDec2026.replace('Investments$60,000.00', 'Investments$61,000.00'));
+    expect(moved.warnings).toContain('Investments accounts add up to 60000.00, but the page says 61000.00.');
+    expect(moved.mismatched).toBe(true);
+  });
+
+  it('keeps the reading that matches the totals when the layouts are mixed', () => {
+    const mixed = parseFidelityNetWorth(pageDec2026.replace('Assets\n$214,500.00', 'Assets $214,500.00'));
+    expect(mixed.categories.map((c) => c.name)).toEqual(['Cash equivalents', 'Investments', 'Real estate', 'Credit cards', 'Loans']);
+    expect(mixed.accounts).toHaveLength(19);
+    expect(mixed.warnings).toEqual([]);
+  });
+
+  it('leaves assets and liabilities unknown on a total-only paste', () => {
+    const only = parseFidelityNetWorth('Net worth\n$94,425.00\nAs of Dec-03-2026\n');
+    expect(only).toMatchObject({ netWorth: 94425, assets: null, liabilities: null, accounts: [] });
+    expect(only.warnings.some((w) => /Assets minus liabilities/.test(w))).toBe(false);
+  });
+
+  it('lists balances Fidelity has not refreshed in a month, but not manual entries', () => {
+    expect(parsed2026().stale).toEqual([{ name: 'CHECKING C', updated: '151 weeks ago' }]);
+    expect(daysOld('3 weeks ago', '2026-12-03')).toBe(21);
+    expect(daysOld('2 mins ago', '2026-12-03')).toBe(0);
+    expect(daysOld('10/01/2026', '2026-12-03')).toBe(63);
+  });
+});
+
+const parsed2026 = () => parseFidelityNetWorth(pageDec2026);
+
+// Real pastes kept only on your machine (tests/real-pastes/ is gitignored) are checked too,
+// so a Fidelity layout change shows up as a failing test without the data leaving the computer.
+const realDir = new URL('./real-pastes/', import.meta.url);
+const realPastes = existsSync(realDir) ? readdirSync(realDir).filter((f) => f.endsWith('.txt')) : [];
+describe.skipIf(realPastes.length === 0)('real Fidelity pastes on this machine', () => {
+  it.each(realPastes)('%s parses cleanly', (file) => {
+    const result = parseFidelityNetWorth(readFileSync(new URL(file, realDir), 'utf8'));
+    expect(result).not.toBeNull();
+    expect(result.accounts.length).toBeGreaterThan(0);
+    expect(result.warnings).toEqual([]);
   });
 });
