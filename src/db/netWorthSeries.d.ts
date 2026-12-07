@@ -59,3 +59,5 @@ export function loanSchedule(options: { originDate: string; amount: number; rate
   payoffDate: string;
   points: { date: string; value: number }[];
 } | null;
+export function outsideKey(name: string): string;
+export function withOutsideCategories<T>(history: T[], overrides: Record<string, string> | null | undefined): T[];

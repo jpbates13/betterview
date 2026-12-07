@@ -20,6 +20,12 @@ const bandOf = (group, name) => {
   return group === 'liability' ? 'Other debts' : 'Other assets';
 };
 
+/** The band an outside account counts in: the category you gave it, or "Outside Fidelity". */
+const outsideBand = (point, name) => {
+  const chosen = point.outsideCategories?.[name];
+  return chosen && KNOWN.has(chosen) ? chosen : 'Outside Fidelity';
+};
+
 /** A snapshot's totals by band. Accounts fill in a category the page gave no total for. */
 export function bandTotals(point) {
   const totals = {};
@@ -33,7 +39,7 @@ export function bandTotals(point) {
     if (a.balance === null || withTotal.has(`${a.group}|${a.category}`)) continue;
     add(bandOf(a.group, a.category), a.balance);
   }
-  if (point.outside) add('Outside Fidelity', point.outside);
+  for (const [name, value] of Object.entries(point.outsideByAccount ?? {})) add(outsideBand(point, name), value);
   return totals;
 }
 
@@ -75,7 +81,7 @@ export function changeBetween(from, to) {
     }
     for (const [name, value] of Object.entries(point.outsideByAccount ?? {})) {
       const key = `outside|${name}`;
-      const row = accounts.get(key) ?? { key, name, category: 'Outside Fidelity', group: value < 0 ? 'liability' : 'asset', before: null, after: null };
+      const row = accounts.get(key) ?? { key, name, category: outsideBand(point, name), group: value < 0 ? 'liability' : 'asset', before: null, after: null };
       row[side] = value;
       accounts.set(key, row);
     }
@@ -141,6 +147,12 @@ export function viewTotals(point) {
     if (!isRetirementAccount(a)) liquid += a.balance;
   }
   for (const [name, value] of Object.entries(point.outsideByAccount ?? {})) {
+    const band = outsideBand(point, name);
+    if (band === 'Real estate' || band === 'Loans') {
+      equity += value;
+      continue;
+    }
+    if (band === 'Investments') invested += value;
     if (!RETIREMENT.test(name)) liquid += value;
   }
   return { liquid: round2(liquid), equity: round2(equity), invested: round2(invested) };
@@ -292,13 +304,14 @@ export function loanSeries(history) {
   for (const p of history) {
     if (p.source !== 'fidelity') continue;
     const loans = (p.accounts ?? []).filter((a) => a.balance !== null && a.group === 'liability'
-      && (bandOf(a.group, a.category) === 'Loans' || LOAN.test(a.type)));
+      && (bandOf(a.group, a.category) === 'Loans' || LOAN.test(a.type)))
+      .map((a) => ({ name: a.name, owed: -a.balance }));
+    // Outside accounts you put under Loans count too.
+    for (const [name, value] of Object.entries(p.outsideByAccount ?? {})) {
+      if (value < 0 && outsideBand(p, name) === 'Loans') loans.push({ name, owed: -value });
+    }
     if (loans.length === 0) continue;
-    points.push({
-      date: p.date,
-      value: round2(-loans.reduce((s, a) => s + a.balance, 0)),
-      accounts: loans.map((a) => ({ name: a.name, owed: -a.balance })),
-    });
+    points.push({ date: p.date, value: round2(loans.reduce((s, a) => s + a.owed, 0)), accounts: loans });
   }
   return points;
 }
@@ -371,6 +384,18 @@ export const CATEGORY_CHOICES = {
   asset: ['Cash equivalents', 'Investments', 'Real estate', 'Other assets'],
   liability: ['Credit cards', 'Loans', 'Other debts'],
 };
+
+/** The key an outside account's category is saved under, beside Fidelity accounts' keys. */
+export const outsideKey = (name) => `outside|${name}`;
+
+/** Each point with the categories you gave outside accounts, as `outsideCategories`. */
+export function withOutsideCategories(history, overrides) {
+  const chosen = Object.fromEntries(Object.entries(overrides ?? {})
+    .filter(([key, category]) => key.startsWith('outside|') && KNOWN.has(category))
+    .map(([key, category]) => [key.slice('outside|'.length), category]));
+  if (Object.keys(chosen).length === 0) return history;
+  return history.map((p) => ({ ...p, outsideCategories: chosen }));
+}
 
 /**
  * One snapshot with your chosen categories in place of Fidelity's. Each moved account
