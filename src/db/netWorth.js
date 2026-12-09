@@ -3,8 +3,12 @@
 import { saveDbToBrowser } from '../dbStorage.js';
 import { bootstrapSchema } from '../dbQueries.js';
 import { binds, inTransaction, queryRows, round2, toNumber } from './sql.js';
+import { applyCategoryOverrides, unifyAccounts, withOutsideCategories } from './netWorthSeries.js';
+import { readJsonSetting, readSetting, writeJsonSetting, writeSetting } from './settings.js';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+// An amount typed with $ signs, commas or spaces.
+const parseAmount = (value) => toNumber(typeof value === 'string' ? value.replace(/[$,\s]/g, '') : value, NaN);
 
 const toPoint = (row) => {
   let details = null;
@@ -57,7 +61,7 @@ export async function saveNetWorthSnapshot(db, snapshot) {
  */
 export async function setNetWorthPoint(db, { id = null, date, netWorth }) {
   await bootstrapSchema(db);
-  const value = toNumber(typeof netWorth === 'string' ? netWorth.replace(/[$,\s]/g, '') : netWorth, NaN);
+  const value = parseAmount(netWorth);
   if (!ISO_DATE.test(date || '')) throw new Error('Enter the date.');
   if (!Number.isFinite(value)) throw new Error('Enter the net worth.');
   const pasted = await pastedOn(db, date);
@@ -210,74 +214,58 @@ export function addOutsideAccounts(history, accounts) {
   });
 }
 
+/**
+ * Net worth history as the Net worth tab shows it: your category choices laid over the
+ * Fidelity snapshots, and the accounts outside Fidelity added on.
+ */
+export async function getNetWorthView(db) {
+  const overrides = await getCategoryOverrides(db);
+  const history = unifyAccounts(await getNetWorthHistory(db)).map((p) => applyCategoryOverrides(p, overrides));
+  return { history: withOutsideCategories(addOutsideAccounts(history, await getOutsideAccounts(db)), overrides), overrides };
+}
+
 // ── Goal ────────────────────────────────────────────────────────────────────
 const GOAL_KEY = 'net_worth_goal';
+const LOAN_RATE_KEY = 'net_worth_loan_rate';
+const CATEGORY_KEY = 'net_worth_category_overrides';
+const LOAN_ORIGIN_KEY = 'net_worth_loan_origin';
+const OUTLOOKS_KEY = 'net_worth_outlooks';
+const GOAL_EXCLUDES_HOME_KEY = 'net_worth_goal_excludes_home';
+
 
 /** The net worth goal ({ amount, label }), or null when none is set. */
 export async function getNetWorthGoal(db) {
-  await bootstrapSchema(db);
-  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(GOAL_KEY));
-  try {
-    const goal = row ? JSON.parse(row.value) : null;
-    return goal && Number.isFinite(goal.amount) ? { amount: goal.amount, label: String(goal.label ?? '') } : null;
-  } catch {
-    return null;
-  }
+  const goal = await readJsonSetting(db, GOAL_KEY);
+  return goal && Number.isFinite(goal.amount) ? { amount: goal.amount, label: String(goal.label ?? '') } : null;
 }
 
 /** Saves the goal; null (or no amount) clears it. */
 export async function setNetWorthGoal(db, goal) {
-  await bootstrapSchema(db);
-  const amount = toNumber(typeof goal?.amount === 'string' ? goal.amount.replace(/[$,\s]/g, '') : goal?.amount, NaN);
+  const amount = parseAmount(goal?.amount);
   if (goal && !Number.isFinite(amount)) throw new Error('Enter the goal amount.');
-  if (!goal) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(GOAL_KEY));
-  else {
-    await db.exec(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-      binds(GOAL_KEY, JSON.stringify({ amount: round2(amount), label: String(goal.label ?? '').trim() })),
-    );
-  }
-  await saveDbToBrowser(db);
+  await writeJsonSetting(db, GOAL_KEY, goal ? { amount: round2(amount), label: String(goal.label ?? '').trim() } : null);
 }
 
 // ── Loan interest rate, for the payoff estimate ───────────────────────────────
-const LOAN_RATE_KEY = 'net_worth_loan_rate';
 
 export async function getLoanRate(db) {
-  await bootstrapSchema(db);
-  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(LOAN_RATE_KEY));
-  const rate = row ? Number(row.value) : NaN;
+  const rate = Number(await readSetting(db, LOAN_RATE_KEY) ?? NaN);
   return Number.isFinite(rate) && rate > 0 ? rate : null;
 }
 
 /** Saves the loan's annual interest rate in percent; null or blank clears it. */
 export async function setLoanRate(db, rate) {
-  await bootstrapSchema(db);
   const value = rate === null || String(rate).trim() === '' ? null : Number(String(rate).replace(/[%\s]/g, ''));
   if (value !== null && !(Number.isFinite(value) && value > 0 && value < 30)) throw new Error('Enter the rate as a percent, like 6.25.');
-  if (value === null) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(LOAN_RATE_KEY));
-  else {
-    await db.exec(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-      binds(LOAN_RATE_KEY, String(value)),
-    );
-  }
-  await saveDbToBrowser(db);
+  await writeSetting(db, LOAN_RATE_KEY, value);
 }
 
 // ── Your categories for accounts, applied over Fidelity's on every snapshot ───────
-const CATEGORY_KEY = 'net_worth_category_overrides';
 
 /** { [accountKey]: category } for accounts you've moved to another category. */
 export async function getCategoryOverrides(db) {
-  await bootstrapSchema(db);
-  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(CATEGORY_KEY));
-  try {
-    const value = row ? JSON.parse(row.value) : {};
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  } catch {
-    return {};
-  }
+  const value = await readJsonSetting(db, CATEGORY_KEY, {});
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
 /** Puts an account in `category`; null puts it back in Fidelity's category. */
@@ -285,57 +273,37 @@ export async function setCategoryOverride(db, key, category) {
   const overrides = await getCategoryOverrides(db);
   if (category) overrides[key] = String(category);
   else delete overrides[key];
-  if (Object.keys(overrides).length === 0) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(CATEGORY_KEY));
-  else {
-    await db.exec(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-      binds(CATEGORY_KEY, JSON.stringify(overrides)),
-    );
-  }
-  await saveDbToBrowser(db);
+  await writeJsonSetting(db, CATEGORY_KEY, Object.keys(overrides).length ? overrides : null);
 }
 
 // ── Where the loan started, for reference ────────────────────────────────────
-const LOAN_ORIGIN_KEY = 'net_worth_loan_origin';
 
 /** The loan's start date, original balance and term in years ({ date, amount, termYears|null }), or null. */
 export async function getLoanOrigin(db) {
-  await bootstrapSchema(db);
-  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(LOAN_ORIGIN_KEY));
-  try {
-    const origin = row ? JSON.parse(row.value) : null;
-    return origin && ISO_DATE.test(origin.date) && Number.isFinite(origin.amount) && origin.amount > 0
-      ? { date: origin.date, amount: origin.amount, termYears: Number(origin.termYears) > 0 ? Number(origin.termYears) : null }
-      : null;
-  } catch {
-    return null;
-  }
+  const origin = await readJsonSetting(db, LOAN_ORIGIN_KEY);
+  return origin && ISO_DATE.test(origin.date) && Number.isFinite(origin.amount) && origin.amount > 0
+    ? { date: origin.date, amount: origin.amount, termYears: Number(origin.termYears) > 0 ? Number(origin.termYears) : null }
+    : null;
 }
 
 /** Saves the start date, original balance and optional term; null, or date and balance blank, clears them. */
 export async function setLoanOrigin(db, origin) {
-  await bootstrapSchema(db);
   const date = String(origin?.date ?? '').trim();
   const rawAmount = String(origin?.amount ?? '').trim();
   if (!origin || (!date && !rawAmount)) {
-    await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(LOAN_ORIGIN_KEY));
-  } else {
-    const amount = Math.abs(toNumber(rawAmount.replace(/[$,\s]/g, ''), NaN));
-    if (!ISO_DATE.test(date)) throw new Error('Enter the date the loan started.');
-    if (!(amount > 0)) throw new Error('Enter the original loan balance.');
-    const rawTerm = String(origin.termYears ?? '').trim();
-    const termYears = rawTerm === '' ? null : Number(rawTerm);
-    if (termYears !== null && !(Number.isInteger(termYears) && termYears > 0 && termYears <= 50)) throw new Error('Enter the term in whole years, like 30.');
-    await db.exec(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-      binds(LOAN_ORIGIN_KEY, JSON.stringify({ date, amount: round2(amount), termYears })),
-    );
+    await writeJsonSetting(db, LOAN_ORIGIN_KEY, null);
+    return;
   }
-  await saveDbToBrowser(db);
+  const amount = Math.abs(parseAmount(rawAmount));
+  if (!ISO_DATE.test(date)) throw new Error('Enter the date the loan started.');
+  if (!(amount > 0)) throw new Error('Enter the original loan balance.');
+  const rawTerm = String(origin.termYears ?? '').trim();
+  const termYears = rawTerm === '' ? null : Number(rawTerm);
+  if (termYears !== null && !(Number.isInteger(termYears) && termYears > 0 && termYears <= 50)) throw new Error('Enter the term in whole years, like 30.');
+  await writeJsonSetting(db, LOAN_ORIGIN_KEY, { date, amount: round2(amount), termYears });
 }
 
 // ── The goal outlooks: yearly return and monthly saving for each ──────────────────
-const OUTLOOKS_KEY = 'net_worth_outlooks';
 const LEVELS = ['low', 'mid', 'high'];
 const parseNumber = (v) => (v === null || v === undefined || String(v).trim() === '' ? null : Number(String(v).replace(/[$,%\s]/g, '')));
 
@@ -344,54 +312,30 @@ const parseNumber = (v) => (v === null || v === undefined || String(v).trim() ==
  * month, each null for "from your pace" }, or null when nothing's been set.
  */
 export async function getOutlookSettings(db) {
-  await bootstrapSchema(db);
-  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(OUTLOOKS_KEY));
-  try {
-    const value = row ? JSON.parse(row.value) : null;
-    if (!value || !LEVELS.every((k) => Number.isFinite(value.returns?.[k]))) return null;
-    const savings = Object.fromEntries(LEVELS.map((k) => [k, Number.isFinite(value.savings?.[k]) ? value.savings[k] : null]));
-    return { returns: Object.fromEntries(LEVELS.map((k) => [k, value.returns[k]])), savings };
-  } catch {
-    return null;
-  }
+  const value = await readJsonSetting(db, OUTLOOKS_KEY);
+  if (!value || !LEVELS.every((k) => Number.isFinite(value.returns?.[k]))) return null;
+  const savings = Object.fromEntries(LEVELS.map((k) => [k, Number.isFinite(value.savings?.[k]) ? value.savings[k] : null]));
+  return { returns: Object.fromEntries(LEVELS.map((k) => [k, value.returns[k]])), savings };
 }
 
 /** Saves the outlooks' returns and savings (a blank saving means "from your pace"); null resets. */
 export async function setOutlookSettings(db, settings) {
-  await bootstrapSchema(db);
-  if (!settings) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(OUTLOOKS_KEY));
-  else {
-    const returns = Object.fromEntries(LEVELS.map((k) => [k, parseNumber(settings.returns?.[k])]));
-    if (!LEVELS.every((k) => Number.isFinite(returns[k]) && returns[k] > -50 && returns[k] < 50)) {
-      throw new Error('Enter each return as a percent, like 6.');
-    }
-    if (!(returns.low <= returns.mid && returns.mid <= returns.high)) throw new Error('Order the returns from slow to fast.');
-    const savings = Object.fromEntries(LEVELS.map((k) => [k, parseNumber(settings.savings?.[k])]));
-    if (!LEVELS.every((k) => savings[k] === null || Number.isFinite(savings[k]))) throw new Error('Enter each monthly saving as an amount, or leave it blank.');
-    await db.exec(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-      binds(OUTLOOKS_KEY, JSON.stringify({ returns, savings })),
-    );
+  if (!settings) {
+    await writeJsonSetting(db, OUTLOOKS_KEY, null);
+    return;
   }
-  await saveDbToBrowser(db);
+  const returns = Object.fromEntries(LEVELS.map((k) => [k, parseNumber(settings.returns?.[k])]));
+  if (!LEVELS.every((k) => Number.isFinite(returns[k]) && returns[k] > -50 && returns[k] < 50)) {
+    throw new Error('Enter each return as a percent, like 6.');
+  }
+  if (!(returns.low <= returns.mid && returns.mid <= returns.high)) throw new Error('Order the returns from slow to fast.');
+  const savings = Object.fromEntries(LEVELS.map((k) => [k, parseNumber(settings.savings?.[k])]));
+  if (!LEVELS.every((k) => savings[k] === null || Number.isFinite(savings[k]))) throw new Error('Enter each monthly saving as an amount, or leave it blank.');
+  await writeJsonSetting(db, OUTLOOKS_KEY, { returns, savings });
 }
 
 // ── Whether the goal and outlooks leave home equity out ──────────────────────────
-const GOAL_EXCLUDES_HOME_KEY = 'net_worth_goal_excludes_home';
 
-export async function getGoalExcludesHome(db) {
-  await bootstrapSchema(db);
-  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(GOAL_EXCLUDES_HOME_KEY));
-  return row?.value === '1';
-}
+export const getGoalExcludesHome = async (db) => (await readSetting(db, GOAL_EXCLUDES_HOME_KEY)) === '1';
 
-export async function setGoalExcludesHome(db, exclude) {
-  await bootstrapSchema(db);
-  if (exclude) {
-    await db.exec(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-      binds(GOAL_EXCLUDES_HOME_KEY, '1'),
-    );
-  } else await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(GOAL_EXCLUDES_HOME_KEY));
-  await saveDbToBrowser(db);
-}
+export const setGoalExcludesHome = (db, exclude) => writeSetting(db, GOAL_EXCLUDES_HOME_KEY, exclude ? '1' : null);

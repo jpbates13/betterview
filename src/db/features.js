@@ -1,7 +1,7 @@
 // Budgets, tags, reimbursements, recurring charges, net worth and yearly summaries.
 import { saveDbToBrowser } from '../dbStorage.js';
 import {
-  bootstrapSchema, getAnalyticsInclusionSql, getAnalyticsSettingsConfig, getAnalyticsSql, getCategoryNetSpending, syncLinkedReimbursementCategories,
+  bootstrapSchema, getAnalyticsInclusionSql, getAnalyticsSettingsConfig, getAnalyticsSql, getCategoryNetSpending, getSpendingTrend, syncLinkedReimbursementCategories,
 } from '../dbQueries.js';
 import { binds, changes, inTransaction, normalizeText, placeholders, queryRows, round2, toNumber } from './sql.js';
 import { todayIso } from '../dates.js';
@@ -467,29 +467,19 @@ export async function getYearSummary(db, year) {
   const end = `${year}-12-31`;
   const included = await getAnalyticsInclusionSql(db);
   const byCategory = await getNetSpendingByCategory(db, start, end);
-  const [totals] = await queryRows(db, `
-    SELECT
-      COALESCE(SUM(CASE WHEN amount > 0 AND LOWER(category) = 'income' AND reimburses_id IS NULL AND ${included} THEN amount END), 0) AS income,
-      COALESCE(SUM(CASE WHEN amount < 0 AND ${included} THEN -amount END), 0) AS gross_expenses
-    FROM transactions WHERE is_hidden = 0 AND date BETWEEN ? AND ?;
-  `, binds(start, end));
+  const trend = await getSpendingTrend(db, { startDate: start, endDate: end });
   const topMerchants = await queryRows(db, `
     SELECT COALESCE(NULLIF(merchant, ''), description) AS merchant, COUNT(*) AS count, SUM(-amount) AS spent
     FROM transactions
     WHERE is_hidden = 0 AND amount < 0 AND date BETWEEN ? AND ? AND ${included}
     GROUP BY 1 ORDER BY spent DESC LIMIT 10;
   `, binds(start, end));
-  const monthly = await queryRows(db, `
-    SELECT strftime('%m', date) AS month, COALESCE(SUM(CASE WHEN amount < 0 AND ${included} THEN -amount END), 0) AS spent
-    FROM transactions WHERE is_hidden = 0 AND date BETWEEN ? AND ? GROUP BY 1 ORDER BY 1;
-  `, binds(start, end));
-
-  const income = round2(totals?.income);
+  const income = round2(trend.reduce((sum, row) => sum + row.total_income, 0));
   const netSpent = round2([...byCategory.values()].reduce((sum, value) => sum + value, 0));
   return {
     year,
     income,
-    grossExpenses: round2(totals?.gross_expenses),
+    grossExpenses: round2(trend.reduce((sum, row) => sum + row.gross_expenses, 0)),
     netSpent,
     savingsRate: income > 0 ? savingsRate(income, netSpent) : null,
     categories: [...byCategory.entries()]
@@ -497,7 +487,8 @@ export async function getYearSummary(db, year) {
       .filter((row) => row.spent > 0)
       .sort((a, b) => b.spent - a.spent),
     topMerchants: topMerchants.map((row) => ({ merchant: row.merchant, count: Number(row.count), spent: round2(row.spent) })),
-    monthly: monthly.map((row) => ({ month: Number(row.month), spent: round2(row.spent) })),
+    // Gross spending by month (before reimbursements).
+    monthly: trend.map((row) => ({ month: Number(row.month.slice(5, 7)), spent: row.gross_expenses })),
   };
 }
 
@@ -513,26 +504,13 @@ export async function getMonthlySavingsRate(db, { months = 12, today = todayIso(
     keys.push(d.toISOString().slice(0, 7));
   }
   if (keys.length === 0) return [];
-  const start = `${keys[0]}-01`;
-  const end = monthBounds(keys[keys.length - 1]).end;
-  const included = await getAnalyticsInclusionSql(db);
-
-  const incomeRows = await queryRows(db, `
-    SELECT strftime('%Y-%m', date) AS month, COALESCE(SUM(amount), 0) AS income
-    FROM transactions
-    WHERE is_hidden = 0 AND amount > 0 AND LOWER(category) = 'income' AND reimburses_id IS NULL AND ${included}
-      AND date BETWEEN ? AND ?
-    GROUP BY 1;
-  `, binds(start, end));
-  const spentByMonth = new Map();
-  for (const row of await getCategoryNetSpending(db, { startDate: start, endDate: end, byMonth: true })) {
-    spentByMonth.set(row.month, round2((spentByMonth.get(row.month) ?? 0) + row.net));
-  }
-
-  const incomeByMonth = new Map(incomeRows.map((row) => [row.month, round2(row.income)]));
+  // The same month figures as the Analytics trend: included Income rows in, spending net of
+  // reimbursements (a linked one in its expense's month) out.
+  const trend = new Map((await getSpendingTrend(db, { startDate: `${keys[0]}-01`, endDate: monthBounds(keys[keys.length - 1]).end }))
+    .map((row) => [row.month, row]));
   return keys.map((key) => {
-    const income = incomeByMonth.get(key) ?? 0;
-    const spent = spentByMonth.get(key) ?? 0;
+    const income = trend.get(key)?.total_income ?? 0;
+    const spent = trend.get(key)?.net_expenses ?? 0;
     return {
       month: key,
       income,
