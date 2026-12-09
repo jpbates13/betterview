@@ -1,18 +1,19 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { CheckCircle, ClipboardPaste, FileText, UploadCloud, X } from 'lucide-react';
 import CsvMappingModal from '../components/transactions/CsvMappingModal';
+import ImportResultsPanel from '../components/transactions/ImportResultsPanel';
 import ExportSection from '../components/data/ExportSection';
 import { Empty, ErrorNote, PageHeader, Section } from '../components/planning/ui';
 import {
   errorMessage, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass, todayIso, useDbData, useMutation,
 } from '../components/planning/shared';
-import { CsvMappingRequiredError, importCsvToDatabase, saveCsvProfile } from '../csvImporter.js';
+import { CsvMappingRequiredError, importCsvToDatabase, saveCsvProfile, undoImportBatch } from '../csvImporter.js';
 import { detectImport } from '../db/importDetect.js';
 import type { DetectedImport } from '../db/importDetect.js';
 import { doubleCountedAccounts, getNetWorthHistory, getOutsideAccounts, importAccountBalances, importNetWorthPoints, saveNetWorthSnapshot } from '../db/netWorth.js';
 import { checkPayslips, getPayslips, savePayslips } from '../db/payslips.js';
-import type { CsvProfile, DbApi } from '../types';
+import type { CsvProfile, DbApi, ImportSummary } from '../types';
 
 type Status = 'ready' | 'saving' | 'done' | 'error';
 interface Item {
@@ -28,6 +29,8 @@ interface Item {
   newAccount: string;
   /** A Fidelity snapshot's date, when changed from the page's. */
   date: string;
+  /** A finished CSV import, for its results panel (review, undo). */
+  summary?: ImportSummary;
 }
 const NEW_ACCOUNT = '\u0000new';
 type Mapping = { item: Item; headers: string[]; sampleRows: Array<Record<string, unknown>> };
@@ -51,6 +54,7 @@ let nextId = 1;
 export default function Import() {
   const today = todayIso();
   const mutate = useMutation();
+  const navigate = useNavigate();
   const [items, setItems] = useState<Item[]>([]);
   const [pasted, setPasted] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -84,7 +88,7 @@ export default function Import() {
       if (summary.duplicates) parts.push(`${summary.duplicates} already there`);
       if (summary.categorizedByRules) parts.push(`${summary.categorizedByRules} categorized by rules`);
       if (summary.skipped.length) parts.push(`${summary.skipped.length} rows skipped`);
-      update(item.id, { status: 'done', message: `${parts.join(', ')}.` });
+      update(item.id, { status: 'done', message: `${parts.join(', ')}.`, summary });
     } catch (err) {
       if (err instanceof CsvMappingRequiredError) {
         update(item.id, { status: 'ready' });
@@ -125,6 +129,19 @@ export default function Import() {
       update(item.id, { status: 'done', message });
     } catch (err) {
       update(item.id, { status: 'error', message: errorMessage(err, 'Import failed.') });
+    }
+  };
+
+  const undoCsv = async (item: Item, summary: ImportSummary) => {
+    const confirmed = window.confirm(
+      `Undo the import of ${summary.fileName}?\n\nThis removes the ${summary.inserted} transaction(s) it added, including any edits, tags and splits made to them since.`,
+    );
+    if (!confirmed) return;
+    try {
+      const removed = await mutate((db) => undoImportBatch(db, summary.batchId));
+      update(item.id, { message: `Import undone. Removed ${removed} transaction${removed === 1 ? '' : 's'}.`, summary: undefined });
+    } catch (err) {
+      update(item.id, { status: 'error', message: errorMessage(err, 'Could not undo the import.') });
     }
   };
 
@@ -198,7 +215,14 @@ export default function Import() {
                 <div className="pl-8 space-y-2 text-sm text-gray-700">
                   <Preview item={item} saved={saved} onChange={(change) => update(item.id, change)} />
                   {item.status === 'error' && <ErrorNote message={item.message} />}
-                  {item.status === 'done' && <p className="text-emerald-700">{item.message}</p>}
+                  {item.status === 'done' && (item.summary ? (
+                    <ImportResultsPanel
+                      summary={item.summary}
+                      onShowRows={() => navigate(`/?batch=${encodeURIComponent(item.summary!.batchId)}`)}
+                      onUndo={() => undoCsv(item, item.summary!)}
+                      onDismiss={() => update(item.id, { summary: undefined })}
+                    />
+                  ) : <p className="text-emerald-700">{item.message}</p>)}
                   {(item.status === 'ready' || item.status === 'error') && item.detected.kind !== 'unknown' && (
                     <div className="flex flex-wrap gap-2">
                       {item.detected.kind === 'fidelity' && item.detected.parsed.mismatched && item.detected.parsed.accounts.length > 0 ? (
@@ -256,8 +280,8 @@ function Preview({ item, saved, onChange }: { item: Item; saved: Saved; onChange
   if (d.kind === 'unknown') {
     return (
       <p className="text-amber-800">
-        This isn't a transactions CSV, payslips, Fidelity's Net worth page or a list of dated amounts. The pages under
-        {' '}<Link to="/net-worth" className="underline">Net worth</Link> and <Link to="/" className="underline">Transactions</Link> take a few other formats.
+        This isn't a transactions CSV, payslips, Fidelity's Net worth page or a list of dated amounts. The
+        {' '}<Link to="/net-worth" className="underline">Net worth</Link> page takes a few other formats.
       </p>
     );
   }

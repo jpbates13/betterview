@@ -1,19 +1,16 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { CheckCircle, AlertCircle, RefreshCw, Plus, UploadCloud, Sparkles, X } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import DataTable from '../components/DataTable';
-import CsvMappingModal from '../components/transactions/CsvMappingModal';
-import ImportResultsPanel from '../components/transactions/ImportResultsPanel';
 import BulkActionBar from '../components/transactions/BulkActionBar';
 import { useTransactionActions } from '../components/transactions/useTransactionActions';
 import { errorMessage } from '../components/planning/shared';
-import type { CsvProfile, DbApi, ImportSummary, Transaction } from '../types';
+import type { DbApi, Transaction } from '../types';
 import { useDatabase } from '../useDatabase';
 import {
   bootstrapSchema,
   getTransactions,
 } from '../dbQueries.js';
-import { CsvMappingRequiredError, importCsvToDatabase, saveCsvProfile, undoImportBatch } from '../csvImporter.js';
 import {
   addTagToTransactions,
   bulkDelete,
@@ -26,7 +23,6 @@ const ONBOARDING_DISMISSED_KEY = 'betterview.onboarding.dismissed.v1';
 const ONBOARDING_COMPLETED_KEY = 'betterview.onboarding.completed.v1';
 
 type Alert = { type: 'success' | 'error'; message: string };
-type MappingRequest = { file: File; headers: string[]; sampleRows: Array<Record<string, unknown>> };
 
 const readFlag = (key: string) => {
   try {
@@ -61,15 +57,12 @@ export default function Dashboard() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [isImportingCsv, setIsImportingCsv] = useState(false);
   const [alert, setAlert] = useState<Alert | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isDraggingCsv, setIsDraggingCsv] = useState(false);
   const [isOnboardingDismissed, setIsOnboardingDismissed] = useState(() => readFlag(ONBOARDING_DISMISSED_KEY));
   const [isOnboardingCompleted] = useState(() => readFlag(ONBOARDING_COMPLETED_KEY));
-  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
-  const [batchFilter, setBatchFilter] = useState<string | null>(null);
-  const [mappingRequest, setMappingRequest] = useState<MappingRequest | null>(null);
+  // ?batch= shows only what one import added (the Import page links here).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const batchFilter = searchParams.get('batch');
 
   // Once there's data, onboarding is done for good.
   useEffect(() => {
@@ -139,89 +132,6 @@ export default function Dashboard() {
   );
   const notify = useCallback((type: Alert['type'], message: string) => setAlert({ type, message }), []);
   const { tableActions, openCreate, dialogs } = useTransactionActions({ notify, categories });
-
-  // ── CSV import ─────────────────────────────────────────────────────────────
-
-  const runImport = async (file: File, options?: { profile: CsvProfile }) => {
-    const summary = await importCsvToDatabase(file, db, options);
-    setImportSummary(summary);
-    setBatchFilter(null);
-    setAlert(null);
-    if (summary.inserted > 0) markMutation();
-  };
-
-  const importCsvFile = async (file: File | null | undefined) => {
-    if (!file) return;
-
-    if (!file.name.toLowerCase().endsWith('.csv')) {
-      setAlert({ type: 'error', message: 'Please select a .csv file.' });
-      return;
-    }
-    if (!db) {
-      setAlert({ type: 'error', message: 'The local database is still loading. Try again in a moment.' });
-      return;
-    }
-
-    try {
-      setIsImportingCsv(true);
-      setAlert(null);
-      await runImport(file);
-    } catch (err) {
-      if (err instanceof CsvMappingRequiredError) {
-        setMappingRequest({
-          file,
-          headers: err.headers,
-          sampleRows: err.sampleRows,
-        });
-      } else {
-        console.error(err);
-        setAlert({ type: 'error', message: `Import failed: ${errorMessage(err, 'unknown error')}` });
-      }
-    } finally {
-      setIsImportingCsv(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleMappingConfirm = async (profile: CsvProfile, saveProfile: boolean) => {
-    if (!mappingRequest || !db) return;
-    if (saveProfile) {
-      await saveCsvProfile(db, profile);
-      triggerMutation();
-    }
-    await runImport(mappingRequest.file, { profile });
-    setMappingRequest(null);
-  };
-
-  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    await importCsvFile(file);
-  };
-
-  const handleDropCsv = async (e: React.DragEvent<HTMLLabelElement>) => {
-    e.preventDefault();
-    setIsDraggingCsv(false);
-    await importCsvFile(e.dataTransfer.files?.[0]);
-  };
-
-  const handleUndoImport = async () => {
-    if (!db || !importSummary) return;
-    const confirmed = window.confirm(
-      `Undo the import of ${importSummary.fileName}?\n\nThis removes the ${importSummary.inserted} transaction(s) it added, including any edits, tags and splits made to them since.`,
-    );
-    if (!confirmed) return;
-    try {
-      const removed = await undoImportBatch(db, importSummary.batchId);
-      setImportSummary(null);
-      setBatchFilter(null);
-      markMutation();
-      setAlert({ type: 'success', message: `Import undone. Removed ${removed} transaction(s).` });
-    } catch (err) {
-      console.error(err);
-      setAlert({ type: 'error', message: errorMessage(err, 'Failed to undo the import.') });
-    }
-  };
 
   // ── Bulk actions ───────────────────────────────────────────────────────────
 
@@ -340,28 +250,16 @@ export default function Dashboard() {
             title="Refresh transactions"
             aria-label="Refresh transactions"
           >
-            <RefreshCw className={`h-5 w-5 ${isLoading && !isImportingCsv ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-5 w-5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
 
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            className="hidden"
-            ref={fileInputRef}
-            onChange={handleCsvUpload}
-          />
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isImportingCsv}
-            className="inline-flex items-center justify-center px-4 py-2 bg-white text-gray-700 font-medium rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors disabled:opacity-75 disabled:shadow-none shadow-sm"
+          <Link
+            to="/import"
+            className="inline-flex items-center justify-center px-4 py-2 bg-white text-gray-700 font-medium rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors shadow-sm"
           >
-            {isImportingCsv ? (
-              <div className="h-5 w-5 border-2 border-gray-300 border-t-gray-600 rounded-full animate-spin mr-2"></div>
-            ) : (
-              <UploadCloud className="h-4 w-4 mr-2" />
-            )}
-            Import CSV
-          </button>
+            <UploadCloud className="h-4 w-4 mr-2" />
+            Import
+          </Link>
 
           <button
             onClick={openCreate}
@@ -379,24 +277,16 @@ export default function Dashboard() {
       {/* Alert banner; pinned so bulk-action results are visible wherever the user has scrolled. */}
       {alert && <div className="sticky top-2 z-40">{alertBanner(alert)}</div>}
 
-      {importSummary && (
-        <ImportResultsPanel
-          key={importSummary.batchId}
-          summary={importSummary}
-          isFilteringToBatch={batchFilter === importSummary.batchId}
-          onToggleFilter={() => {
-            setIsLoading(true);
-            setBatchFilter((current) => (current === importSummary.batchId ? null : importSummary.batchId));
-          }}
-          onUndo={handleUndoImport}
-          onDismiss={() => {
-            setImportSummary(null);
-            if (batchFilter) {
-              setIsLoading(true);
-              setBatchFilter(null);
-            }
-          }}
-        />
+      {batchFilter && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary-200 bg-primary-50 px-4 py-3 text-sm text-primary-900">
+          <span>Showing only the transactions from one import.</span>
+          <button
+            onClick={() => setSearchParams({})}
+            className="inline-flex items-center px-3 py-1.5 rounded-lg border border-primary-200 bg-white font-medium text-primary-800 hover:bg-primary-100"
+          >
+            Show all transactions
+          </button>
+        </div>
       )}
 
       {shouldShowOnboarding && (
@@ -440,14 +330,13 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isImportingCsv}
-              className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-sky-600 text-white font-medium hover:bg-sky-700 transition-colors disabled:opacity-70"
+            <Link
+              to="/import"
+              className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-sky-600 text-white font-medium hover:bg-sky-700 transition-colors"
             >
               <UploadCloud className="h-4 w-4 mr-2" />
               Import first CSV
-            </button>
+            </Link>
             <Link
               to="/rules"
               className="inline-flex items-center justify-center px-4 py-2 rounded-lg border border-sky-200 text-sky-800 bg-white hover:bg-sky-50 transition-colors font-medium"
@@ -457,33 +346,6 @@ export default function Dashboard() {
           </div>
         </div>
       )}
-
-      <label
-        htmlFor="csv-dropzone"
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDraggingCsv(true);
-        }}
-        onDragLeave={() => setIsDraggingCsv(false)}
-        onDrop={handleDropCsv}
-        className={`block border-2 border-dashed rounded-xl p-4 sm:p-6 transition-colors cursor-pointer ${isDraggingCsv
-          ? 'border-primary-500 bg-primary-50'
-          : 'border-gray-300 bg-white/70 hover:bg-white'
-          }`}
-      >
-        <input
-          id="csv-dropzone"
-          type="file"
-          accept=".csv,text/csv"
-          className="hidden"
-          onChange={handleCsvUpload}
-        />
-        <div className="text-center">
-          <UploadCloud className="h-8 w-8 text-gray-500 mx-auto mb-2" />
-          <p className="text-sm font-medium text-gray-800">Drag and drop a CSV, or click to browse</p>
-          <p className="text-xs text-gray-500 mt-1">Re-importing overlapping files is safe: rows already imported are skipped, and repeats within a file (two identical fares in a day) are kept.</p>
-        </div>
-      </label>
 
       {/* Main Table Area */}
       <div className="space-y-4">
@@ -500,15 +362,6 @@ export default function Dashboard() {
 
       {dialogs}
 
-      {mappingRequest && (
-        <CsvMappingModal
-          fileName={mappingRequest.file.name}
-          headers={mappingRequest.headers}
-          sampleRows={mappingRequest.sampleRows}
-          onCancel={() => setMappingRequest(null)}
-          onConfirm={handleMappingConfirm}
-        />
-      )}
     </div>
   );
 }
