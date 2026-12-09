@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { makeDb } from './testDb.js';
 import {
   checkPayslips, deletePayslip, getMatchRules, getPayslips, matchDeposits, matchOn, parsePayslip, parsePayslips,
-  paycheckBreakdown, payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules, withheldByMonth,
+  paycheckBreakdown, payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules, withheldByMonth, matchByMonth, getEmployerHsa, setEmployerHsa,
 } from '../src/db/payslips.js';
 
 const text = readFileSync(new URL('./fixtures/payslip.txt', import.meta.url), 'utf8');
@@ -95,7 +95,7 @@ describe('the match and payroll saving', () => {
     // (250 + 50 + match 2,000 × 8% = 160) × 26 / 12
     expect(month).toMatchObject({ asOf: '2026-06-19', retirement: 541.67, hsa: 108.33, match: 346.67, total: 996.67 });
     expect(payrollByYear([p], rules)).toEqual([
-      { pending: 0, pendingMonth: '2026-06', year: 2026, asOf: '2026-06-19', complete: false, gross: 26000, retirement: 3350, hsa: 650, match: 2080, total: 6080 },
+      { pending: 0, pendingMonth: '2026-06', year: 2026, asOf: '2026-06-19', complete: false, gross: 26000, retirement: 3350, hsa: 650, match: 2080, employerHsa: 0, total: 6080 },
     ]);
     expect(payrollPerMonth([], rules)).toBeNull();
   });
@@ -114,6 +114,17 @@ describe('the match and payroll saving', () => {
     // A guaranteed share paid the next January is in the match and also called out.
     const january = [{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3, paid: 'january' }];
     expect(paycheckBreakdown([p], january).rows[0]).toMatchObject({ match: 160, matchLater: 60 });
+    // The match alone: what's paid that month, and the guaranteed share the next January.
+    expect(matchByMonth([p], rules)).toEqual({ '2026-06': 160 });
+    expect(matchByMonth([p], january)).toEqual({ '2026-06': 100, '2027-01': 60 });
+    const total = payrollByMonth([p], rules)['2026-06'];
+    expect(total - matchByMonth([p], rules)['2026-06']).toBe(300); // retirement 250 + HSA 50
+    // The employer's January HSA lump is payroll saving and employer money, in that January.
+    const hsa = { 2026: 600, 2027: 500 };
+    expect(payrollByMonth([p], rules, hsa)).toMatchObject({ '2026-01': 600, '2026-06': total, '2027-01': 500 });
+    expect(matchByMonth([p], rules, hsa)).toEqual({ '2026-01': 600, '2026-06': 160, '2027-01': 500 });
+    expect(payrollByYear([p], rules, '2026-12-09', hsa)[0]).toMatchObject({ employerHsa: 600, total: 6080 + 600 });
+    expect(payrollPerMonth([p], rules, hsa)).toMatchObject({ employerHsa: 50, total: 996.67 + 50 });
     // Taxes and other deductions (not retirement or HSA) are what gross adds back.
     expect(withheldByMonth([old, p, { ...p, payDate: '2026-06-30' }])).toEqual({ months: { '2026-06': 900 }, missing: 1 });
   });
@@ -171,5 +182,18 @@ describe('saved payslips and match rules', () => {
     await setMatchRules(db, [{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3, paid: 'january' }]);
     expect((await getMatchRules(db))[0].paid).toBe('january');
     await expect(setMatchRules(db, [{ from: '', rate: 1, upTo: 1, guaranteed: 0 }])).rejects.toThrow(/date it started/);
+  });
+});
+
+describe('employer HSA contribution', () => {
+  it('saves a yearly amount and rejects bad input', async () => {
+    const db = makeDb();
+    expect(await getEmployerHsa(db)).toEqual({});
+    await setEmployerHsa(db, { 2026: '$600', 2027: '500', '': '' });
+    expect(await getEmployerHsa(db)).toEqual({ 2026: 600, 2027: 500 });
+    await expect(setEmployerHsa(db, { 26: 600 })).rejects.toThrow('year');
+    await expect(setEmployerHsa(db, { 2026: 'lots' })).rejects.toThrow('dollars');
+    await setEmployerHsa(db, {});
+    expect(await getEmployerHsa(db)).toEqual({});
   });
 });

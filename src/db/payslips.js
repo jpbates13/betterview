@@ -179,6 +179,7 @@ export function checkPayslips(payslips) {
 // ── Saved payslips and the employer match ───────────────────────────────────────
 const PAYSLIPS_KEY = 'payroll_payslips';
 const MATCH_KEY = 'payroll_match_rules';
+const EMPLOYER_HSA_KEY = 'payroll_employer_hsa';
 
 /** Saved payslips, oldest first. */
 export async function getPayslips(db) {
@@ -236,6 +237,35 @@ export async function setMatchRules(db, rules) {
   await writeJsonSetting(db, MATCH_KEY, clean.length ? clean : null);
 }
 
+/**
+ * The employer's own HSA contribution: one lump sum each January, by year ({ '2026': 600 }).
+ * It isn't a paycheck deduction, so payslips don't carry it.
+ */
+export async function getEmployerHsa(db) {
+  const saved = await readJsonSetting(db, EMPLOYER_HSA_KEY, {});
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+  return Object.fromEntries(Object.entries(saved).filter(([y, v]) => /^\d{4}$/.test(y) && Number(v) > 0).map(([y, v]) => [y, Number(v)]));
+}
+
+export async function setEmployerHsa(db, byYear) {
+  const clean = {};
+  for (const [year, value] of Object.entries(byYear ?? {})) {
+    const y = String(year).trim();
+    const text = String(value ?? '').replace(/[$,\s]/g, '');
+    if (!y && !text) continue;
+    if (!/^\d{4}$/.test(y)) throw new Error('Enter the year, like 2026.');
+    const amount = text === '' ? 0 : Number(text);
+    if (!Number.isFinite(amount) || amount < 0) throw new Error('Enter the HSA amount in dollars, like 600.');
+    if (amount > 0) clean[y] = round2(amount);
+  }
+  await writeJsonSetting(db, EMPLOYER_HSA_KEY, Object.keys(clean).length ? clean : null);
+}
+
+/** The employer HSA lump sums by the month they land (each January). */
+export const employerHsaByMonth = (employerHsa = {}) => Object.fromEntries(
+  Object.entries(employerHsa).filter(([, v]) => v > 0).map(([year, v]) => [`${year}-01`, v]),
+);
+
 // ── What payroll adds ───────────────────────────────────────────────────────────
 const ruleOn = (rules, date) => [...rules].reverse().find((r) => r.from <= date) ?? null;
 
@@ -264,18 +294,21 @@ export function matchOn(rules, date, pay, contributed) {
  * What payroll saves a month, from the latest payslip: your retirement and HSA deductions
  * and the match on that paycheck, at its pay frequency. Null without a payslip.
  */
-export function payrollPerMonth(payslips, rules) {
+export function payrollPerMonth(payslips, rules, employerHsa = {}) {
   // The latest regular paycheck (an off-cycle bonus run would skew a monthly rate).
   const latest = [...payslips].reverse().find((p) => p.retirement.current > 0 || p.hsa.current > 0) ?? payslips[payslips.length - 1];
   if (!latest) return null;
   const perMonth = (latest.periods ?? 26) / 12;
   const match = matchOn(rules, latest.payDate, latest.gross.current, latest.retirement.current);
+  // The employer's January HSA lump for the latest payslip's year, spread over the year.
+  const employerHsaMonthly = round2((employerHsa[latest.payDate.slice(0, 4)] ?? 0) / 12);
   return {
     asOf: latest.payDate,
     retirement: round2(latest.retirement.current * perMonth),
     hsa: round2(latest.hsa.current * perMonth),
     match: round2(match * perMonth),
-    total: round2((latest.retirement.current + latest.hsa.current + match) * perMonth),
+    employerHsa: employerHsaMonthly,
+    total: round2((latest.retirement.current + latest.hsa.current + match) * perMonth + employerHsaMonthly),
   };
 }
 
@@ -283,7 +316,7 @@ export function payrollPerMonth(payslips, rules) {
  * Each year's totals from the latest payslip saved for it (its year-to-date column), with
  * the match. `complete` when that payslip is from late December.
  */
-export function payrollByYear(payslips, rules, today = todayIso()) {
+export function payrollByYear(payslips, rules, today = todayIso(), employerHsa = {}) {
   const byYear = new Map();
   for (const p of payslips) byYear.set(p.payDate.slice(0, 4), [...(byYear.get(p.payDate.slice(0, 4)) ?? []), p]);
   return [...byYear.entries()].map(([year, slips]) => {
@@ -309,24 +342,45 @@ export function payrollByYear(payslips, rules, today = todayIso()) {
       retirement: p.retirement.ytd,
       hsa: p.hsa.ytd,
       match,
-      total: round2(p.retirement.ytd + p.hsa.ytd + match),
+      employerHsa: employerHsa[year] ?? 0,
+      total: round2(p.retirement.ytd + p.hsa.ytd + match + (employerHsa[year] ?? 0)),
     };
   });
 }
 
 /**
- * What payroll saved in each calendar month (retirement, HSA and match), by pay date. A
- * guaranteed share paid the next January is counted in that January.
+ * What payroll saved in each calendar month (retirement, HSA, match and the employer's
+ * January HSA lump), by pay date. A guaranteed share paid the next January is counted in
+ * that January.
  */
-export function payrollByMonth(payslips, rules) {
+export function payrollByMonth(payslips, rules, employerHsa = {}) {
   const months = {};
   const add = (month, amount) => {
     months[month] = round2((months[month] ?? 0) + amount);
   };
+  for (const [month, amount] of Object.entries(employerHsaByMonth(employerHsa))) add(month, amount);
   for (const p of payslips) {
     const parts = matchParts(rules, p.payDate, p.gross.current, p.retirement.current);
     add(p.payDate.slice(0, 7), p.retirement.current + p.hsa.current + parts.matched);
     if (parts.guaranteed) add(parts.guaranteedMonth, parts.guaranteed);
+  }
+  return months;
+}
+
+/**
+ * The employer's money alone (match and January HSA lump), by the month it's paid: the
+ * share of payroll saving that isn't from your own pay.
+ */
+export function matchByMonth(payslips, rules, employerHsa = {}) {
+  const months = {};
+  const add = (month, amount) => {
+    if (amount) months[month] = round2((months[month] ?? 0) + amount);
+  };
+  for (const [month, amount] of Object.entries(employerHsaByMonth(employerHsa))) add(month, amount);
+  for (const p of payslips) {
+    const parts = matchParts(rules, p.payDate, p.gross.current, p.retirement.current);
+    add(p.payDate.slice(0, 7), parts.matched);
+    add(parts.guaranteedMonth, parts.guaranteed);
   }
   return months;
 }

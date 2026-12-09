@@ -10,7 +10,7 @@ import SpendPacingChart, { type PacingData, type SpikeTransaction } from '../com
 import LifestyleInflationDial from '../components/charts/LifestyleInflationDial';
 import { useDatabase } from '../useDatabase';
 import { getBudgets, savingsRate } from '../db/features.js';
-import { getMatchRules, getPayslips, payrollByMonth } from '../db/payslips.js';
+import { getEmployerHsa, getMatchRules, getPayslips, payrollByMonth } from '../db/payslips.js';
 import { Kpi } from '../components/planning/ui';
 import { money, moneyWhole, percent } from '../components/planning/shared';
 import {
@@ -229,8 +229,8 @@ export default function Analytics() {
 
         setTrendData(trendRows);
         setCategoryData(categoryRows);
-        const [payslips, matchRules] = await Promise.all([getPayslips(db), getMatchRules(db)]);
-        setPayrollMonths(payrollByMonth(payslips, matchRules));
+        const [payslips, matchRules, employerHsa] = await Promise.all([getPayslips(db), getMatchRules(db), getEmployerHsa(db)]);
+        setPayrollMonths(payrollByMonth(payslips, matchRules, employerHsa));
 
         // Calculate total income from trend data
         const totalIncome = (trendRows || []).reduce((sum, month) => sum + (month.total_income || 0), 0);

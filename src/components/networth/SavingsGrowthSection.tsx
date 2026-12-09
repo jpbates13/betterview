@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { getMonthlySavingsRate } from '../../db/features.js';
-import { getMatchRules, getPayslips, payrollByMonth } from '../../db/payslips.js';
+import { getEmployerHsa, getMatchRules, getPayslips, payrollByMonth } from '../../db/payslips.js';
 import { monthlyChanges, yearSummaries } from '../../db/netWorthSeries.js';
 import type { MonthChange } from '../../db/netWorthSeries.js';
 import { Empty, ErrorNote, Kpi, Section } from '../planning/ui';
@@ -52,12 +52,13 @@ export default function SavingsGrowthSection({ history }: { history: NetWorthWit
   const first = history[0]?.date;
   const load = useCallback(async (db: DbApi): Promise<{ savings: MonthlySavings[]; payroll: Record<string, number> }> => {
     if (!first) return { savings: [], payroll: {} };
-    const [savings, payslips, rules] = await Promise.all([
+    const [savings, payslips, rules, employerHsa] = await Promise.all([
       getMonthlySavingsRate(db, { months: Math.min(monthsBetween(first.slice(0, 7), today.slice(0, 7)), 240), today }),
       getPayslips(db),
       getMatchRules(db),
+      getEmployerHsa(db),
     ]);
-    return { savings, payroll: payrollByMonth(payslips, rules) };
+    return { savings, payroll: payrollByMonth(payslips, rules, employerHsa) };
   }, [first, today]);
   const { data: { savings, payroll: payrollMonths }, error } = useDbData(load, { savings: [] as MonthlySavings[], payroll: {} as Record<string, number> });
 
