@@ -2,23 +2,16 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { CheckCircle, AlertCircle, RefreshCw, Plus, UploadCloud, Sparkles, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import DataTable from '../components/DataTable';
-import TransactionModal from '../components/TransactionModal';
-import SplitTransactionModal from '../components/SplitTransactionModal';
 import CsvMappingModal from '../components/transactions/CsvMappingModal';
 import ImportResultsPanel from '../components/transactions/ImportResultsPanel';
 import BulkActionBar from '../components/transactions/BulkActionBar';
+import { useTransactionActions } from '../components/transactions/useTransactionActions';
 import { errorMessage } from '../components/planning/shared';
 import type { CsvProfile, DbApi, ImportSummary, Transaction } from '../types';
 import { useDatabase } from '../useDatabase';
 import {
   bootstrapSchema,
-  createTransaction,
-  deleteTransaction,
   getTransactions,
-  overrideTransaction,
-  splitTransaction,
-  undoSplitTransaction,
-  updateTransaction,
 } from '../dbQueries.js';
 import { CsvMappingRequiredError, importCsvToDatabase, saveCsvProfile, undoImportBatch } from '../csvImporter.js';
 import {
@@ -33,27 +26,7 @@ const ONBOARDING_DISMISSED_KEY = 'betterview.onboarding.dismissed.v1';
 const ONBOARDING_COMPLETED_KEY = 'betterview.onboarding.completed.v1';
 
 type Alert = { type: 'success' | 'error'; message: string };
-type FormData = Pick<Transaction, 'date' | 'description' | 'amount' | 'category' | 'account'> & {
-  source_file?: string;
-  manual_override?: number | null;
-  tags: string[];
-};
 type MappingRequest = { file: File; headers: string[]; sampleRows: Array<Record<string, unknown>> };
-
-// bootstrapSchema has no guard against two overlapping runs on a fresh database (both try the
-// same ALTER TABLE), which React's dev double-mount triggers. Share one run per database here.
-const schemaReady = new WeakMap<object, Promise<void>>();
-const ensureSchema = (db: DbApi) => {
-  let pending = schemaReady.get(db);
-  if (!pending) {
-    pending = Promise.resolve(bootstrapSchema(db)).catch((err) => {
-      schemaReady.delete(db);
-      throw err;
-    });
-    schemaReady.set(db, pending);
-  }
-  return pending;
-};
 
 const readFlag = (key: string) => {
   try {
@@ -91,11 +64,6 @@ export default function Dashboard() {
   const [isImportingCsv, setIsImportingCsv] = useState(false);
   const [alert, setAlert] = useState<Alert | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
-  const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
-  const [isSplitModalOpen, setIsSplitModalOpen] = useState(false);
-  const [splitTx, setSplitTx] = useState<Transaction | null>(null);
   const [isDraggingCsv, setIsDraggingCsv] = useState(false);
   const [isOnboardingDismissed, setIsOnboardingDismissed] = useState(() => readFlag(ONBOARDING_DISMISSED_KEY));
   const [isOnboardingCompleted] = useState(() => readFlag(ONBOARDING_COMPLETED_KEY));
@@ -134,7 +102,7 @@ export default function Dashboard() {
 
     (async () => {
       try {
-        await ensureSchema(db);
+        await bootstrapSchema(db);
         const rows = await getTransactions(db, batchFilter ? { importBatchId: batchFilter } : undefined);
         if (cancelled) return;
         setTransactions(rows);
@@ -169,6 +137,8 @@ export default function Dashboard() {
     () => Array.from(new Set(transactions.flatMap((tx) => tx.tags || []))).sort(),
     [transactions],
   );
+  const notify = useCallback((type: Alert['type'], message: string) => setAlert({ type, message }), []);
+  const { tableActions, openCreate, dialogs } = useTransactionActions({ notify, categories });
 
   // ── CSV import ─────────────────────────────────────────────────────────────
 
@@ -250,115 +220,6 @@ export default function Dashboard() {
     } catch (err) {
       console.error(err);
       setAlert({ type: 'error', message: errorMessage(err, 'Failed to undo the import.') });
-    }
-  };
-
-  // ── Single-row actions ─────────────────────────────────────────────────────
-
-  const handleToggleOverride = async (id: number, status: number | null) => {
-    if (!db) return;
-
-    try {
-      await overrideTransaction(db, id, status);
-      setTransactions(prev => prev.map((tx) =>
-        tx.id === id ? {
-          ...tx,
-          manual_override: status,
-          is_excluded: status === 1 ? true : status === 0 ? false : tx.is_excluded
-        } : tx
-      ));
-      markMutation();
-    } catch (err) {
-      console.error(err);
-      setAlert({ type: 'error', message: errorMessage(err, 'Failed to update transaction manual override.') });
-    }
-  };
-
-  const handleCreateOrUpdate = async (formData: FormData) => {
-    if (!db) {
-      throw new Error('Load a local database first.');
-    }
-
-    const { tags: _tags, ...fields } = formData;
-    void _tags; // Saved by the modal once the row exists.
-    let savedId: number | undefined;
-    if (modalMode === 'create') {
-      const result = await createTransaction(db, { ...fields, manual_override: 0 });
-      savedId = Number(result.id);
-      setAlert({ type: 'success', message: 'Transaction created successfully.' });
-    } else if (selectedTx) {
-      await updateTransaction(db, selectedTx.id, { ...selectedTx, ...fields });
-      savedId = selectedTx.id;
-      setAlert({ type: 'success', message: 'Transaction updated successfully.' });
-    }
-    markMutation();
-    return { id: savedId };
-  };
-
-  const openEditModal = (tx: Transaction) => {
-    setSelectedTx(tx);
-    setModalMode('edit');
-    setIsModalOpen(true);
-  };
-
-  const openCreateModal = () => {
-    setSelectedTx(null);
-    setModalMode('create');
-    setIsModalOpen(true);
-  };
-
-  const handleDeleteTransaction = async (tx: Transaction) => {
-    if (!db) return;
-
-    const confirmed = window.confirm(
-      `Delete this transaction?\n\n${tx.date} | ${tx.description} | $${Math.abs(tx.amount).toFixed(2)}\n\nThis action cannot be undone.`
-    );
-    if (!confirmed) return;
-
-    try {
-      await deleteTransaction(db, tx.id);
-      setTransactions(prev => prev.filter((row) => row.id !== tx.id));
-      markMutation();
-      setAlert({ type: 'success', message: 'Transaction deleted successfully.' });
-    } catch (err) {
-      console.error(err);
-      setAlert({ type: 'error', message: errorMessage(err, 'Failed to delete transaction.') });
-    }
-  };
-
-  const openSplitModal = (tx: Transaction) => {
-    setSplitTx(tx);
-    setIsSplitModalOpen(true);
-  };
-
-  const handleSplitTransaction = async (payload: { splits: Array<{ description: string; category: string; amount: number }> }) => {
-    if (!db || !splitTx) return;
-    try {
-      await splitTransaction(db, splitTx.id, payload);
-      setAlert({ type: 'success', message: 'Transaction split successfully.' });
-      markMutation();
-    } catch (err) {
-      console.error(err);
-      throw new Error(errorMessage(err, 'Failed to split transaction.'));
-    }
-  };
-
-  const handleUndoSplit = async (tx: Transaction) => {
-    if (!db) return;
-
-    const amountText = Math.abs(Number(tx.amount || 0)).toFixed(2);
-    const confirmed = window.confirm(
-      `Undo split for this transaction group?\n\n${tx.date} | ${tx.description} | $${amountText}\n\nThis will remove split child rows and restore the original parent transaction.`
-    );
-    if (!confirmed) return;
-
-    try {
-      await undoSplitTransaction(db, tx.id);
-      setAlert({ type: 'success', message: 'Split transaction was successfully undone.' });
-      markMutation();
-    } catch (err) {
-      console.error(err);
-      setAlert({ type: 'error', message: errorMessage(err, 'Failed to undo split transaction.') });
     }
   };
 
@@ -503,7 +364,7 @@ export default function Dashboard() {
           </button>
 
           <button
-            onClick={openCreateModal}
+            onClick={openCreate}
             disabled={!db}
             className="inline-flex items-center justify-center px-4 sm:px-5 py-2.5 bg-primary-600 text-white font-medium rounded-lg hover:bg-primary-700 hover:shadow-md transition-all disabled:opacity-75"
           >
@@ -630,32 +491,14 @@ export default function Dashboard() {
           title={batchFilter ? 'Transactions from this import' : 'Transactions'}
           data={transactions}
           isLoading={isLoading && transactions.length === 0}
-          onToggleOverride={handleToggleOverride}
-          onEdit={openEditModal}
-          onSplit={openSplitModal}
-          onUndoSplit={handleUndoSplit}
-          onDelete={handleDeleteTransaction}
+          {...tableActions}
           renderBulkBar={renderBulkBar}
           exportable
           emptyMessage={batchFilter ? 'Nothing from this import is left.' : undefined}
         />
       </div>
 
-      <TransactionModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        mode={modalMode}
-        initialData={selectedTx}
-        onSubmit={handleCreateOrUpdate}
-        categories={categories}
-      />
-
-      <SplitTransactionModal
-        isOpen={isSplitModalOpen}
-        transaction={splitTx}
-        onClose={() => setIsSplitModalOpen(false)}
-        onSubmit={handleSplitTransaction}
-      />
+      {dialogs}
 
       {mappingRequest && (
         <CsvMappingModal

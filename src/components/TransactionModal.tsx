@@ -5,6 +5,7 @@ import { normalizeTag, setTransactionTags, REIMBURSABLE_TAG } from '../db/featur
 import ReimbursementSection from './transactions/ReimbursementSection';
 import { errorMessage } from './planning/shared';
 import type { Transaction } from '../types';
+import { todayIso } from '../dates.js';
 
 export interface TransactionFormData {
   date: string;
@@ -29,7 +30,7 @@ interface TransactionModalProps {
 }
 
 const emptyForm = (): TransactionFormData => ({
-  date: new Date().toISOString().split('T')[0],
+  date: todayIso(),
   description: '',
   amount: 0,
   category: '',

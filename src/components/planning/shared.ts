@@ -62,10 +62,7 @@ export const moneyWhole = (value: number) => moneyFormatWhole.format(Number(valu
 export const percent = (value: number | null | undefined, digits = 0) =>
   value === null || value === undefined || !Number.isFinite(value) ? '—' : `${(value * 100).toFixed(digits)}%`;
 
-export const todayIso = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+export { todayIso } from '../../dates.js';
 
 export const monthLabel = (month: string, style: 'short' | 'long' = 'short') => {
   const [y, m] = month.split('-').map(Number);

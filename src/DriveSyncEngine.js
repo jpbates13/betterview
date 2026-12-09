@@ -1,6 +1,7 @@
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3/files';
 import { decryptIfNeeded, prepareForUpload } from './driveCrypto.js';
+import { todayIso as today } from './dates.js';
 
 const DRIVE_FILE_NAME = 'betterview_transactions.db';
 const BACKUP_PREFIX = 'betterview_transactions.';
@@ -210,7 +211,6 @@ async function createDriveFile(accessToken, name, bytes) {
   return createResponse.json();
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
 
 // Lists the dated backup copies, newest first.
 export async function listDriveBackups(accessToken) {

@@ -1,10 +1,9 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import { subMonths, startOfYear, endOfYear, format, parseISO, lastDayOfMonth, subYears, differenceInDays, subDays, addDays, startOfMonth } from 'date-fns';
 import SpendingTrendChart from '../components/charts/SpendingTrendChart';
 import CategoryBreakdownChart from '../components/charts/CategoryBreakdownChart';
 import DataTable from '../components/DataTable';
-import TransactionModal, { type TransactionFormData } from '../components/TransactionModal';
-import SplitTransactionModal from '../components/SplitTransactionModal';
+import { useTransactionActions } from '../components/transactions/useTransactionActions';
 import { AlertTriangle, Maximize2, Minimize2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import SpendPacingChart, { type PacingData, type SpikeTransaction } from '../components/charts/SpendPacingChart';
@@ -16,15 +15,10 @@ import { Kpi } from '../components/planning/ui';
 import { money, moneyWhole, percent } from '../components/planning/shared';
 import {
   bootstrapSchema,
-  deleteTransaction,
   getDailySpending,
   getSpendingByCategory,
   getSpendingTrend,
   getTransactions,
-  overrideTransaction,
-  splitTransaction,
-  undoSplitTransaction,
-  updateTransaction,
 } from '../dbQueries.js';
 import type { Budget, CategorySpending, CategoryTotal, Transaction, TrendPoint } from '../types';
 
@@ -109,14 +103,6 @@ export default function Analytics() {
   const [categoryTransactions, setCategoryTransactions] = useState<Transaction[]>([]);
   const [isLoadingCategory, setIsLoadingCategory] = useState(false);
   const categoryDrilldownRef = useRef<HTMLDivElement>(null);
-
-  const [refreshTrigger, setRefreshTrigger] = useState(0);
-
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
-  const [isSplitModalOpen, setIsSplitModalOpen] = useState(false);
-  const [splitTx, setSplitTx] = useState<Transaction | null>(null);
 
   const isValidCustomRange = useMemo(() => {
     if (!isCompleteISODate(customStartDate) || !isCompleteISODate(customEndDate)) {
@@ -336,7 +322,7 @@ export default function Analytics() {
     };
 
     fetchData();
-  }, [filter, customStartDate, customEndDate, refreshTrigger, comparisonMode, isValidCustomRange, db, isReady, dataVersion]);
+  }, [filter, customStartDate, customEndDate, comparisonMode, isValidCustomRange, db, isReady, dataVersion]);
 
   useEffect(() => {
     if (!isReady || !db) return undefined;
@@ -376,7 +362,7 @@ export default function Analytics() {
     };
 
     fetchMonthTransactions();
-  }, [selectedMonth, refreshTrigger, db, dataVersion]);
+  }, [selectedMonth, db, dataVersion]);
 
   // Reset drilldown when top level filters change
   useEffect(() => {
@@ -451,108 +437,13 @@ export default function Analytics() {
     };
 
     fetchCategoryTransactions();
-  }, [selectedCategory, filter, customStartDate, customEndDate, refreshTrigger, isValidCustomRange, db, dataVersion, otherCategoriesKey]);
+  }, [selectedCategory, filter, customStartDate, customEndDate, isValidCustomRange, db, dataVersion, otherCategoriesKey]);
 
-  const handleToggleOverride = async (id: number, status: number | null) => {
-    if (!db) return;
-
-    try {
-      await overrideTransaction(db, id, status);
-      const updateFn = (prev: Transaction[]) => prev.map((tx) =>
-        tx.id === id ? {
-          ...tx,
-          manual_override: status,
-          is_excluded: status === 1 ? true : status === 0 ? false : tx.is_excluded
-        } : tx
-      );
-      if (selectedMonth) setMonthTransactions(updateFn);
-      if (selectedCategory) setCategoryTransactions(updateFn);
-      setRefreshTrigger(p => p + 1);
-    } catch (err) {
-      console.error(err);
-      alert('Failed to update manual override');
-    }
-  };
-
-  const openEditModal = (tx: Transaction) => {
-    setSelectedTx(tx);
-    setIsModalOpen(true);
-  };
-
-  const handleUpdateTransaction = async (formData: TransactionFormData) => {
-    try {
-      if (!selectedTx) return;
-      const payload = { ...selectedTx, ...formData };
-      if (!db) return;
-      await updateTransaction(db, selectedTx.id, payload);
-
-      const updateFn = (prev: Transaction[]) => prev.map((tx) =>
-        tx.id === selectedTx.id ? { ...tx, ...formData } : tx
-      );
-      if (selectedMonth) setMonthTransactions(updateFn);
-      if (selectedCategory) setCategoryTransactions(updateFn);
-      setRefreshTrigger(p => p + 1);
-    } catch (err) {
-      console.error(err);
-      alert('Failed to update transaction');
-    }
-  };
-
-  const handleDeleteTransaction = async (tx: Transaction) => {
-    if (!db) return;
-
-    const confirmed = window.confirm(
-      `Delete this transaction?\n\n${tx.date} | ${tx.description} | $${Math.abs(tx.amount).toFixed(2)}\n\nThis action cannot be undone.`
-    );
-    if (!confirmed) return;
-
-    try {
-      await deleteTransaction(db, tx.id);
-      if (selectedMonth) {
-        setMonthTransactions(prev => prev.filter((row) => row.id !== tx.id));
-      }
-      if (selectedCategory) {
-        setCategoryTransactions(prev => prev.filter((row) => row.id !== tx.id));
-      }
-      setRefreshTrigger(p => p + 1);
-    } catch (err) {
-      console.error(err);
-      alert('Failed to delete transaction');
-    }
-  };
-
-  const openSplitModal = (tx: Transaction) => {
-    setSplitTx(tx);
-    setIsSplitModalOpen(true);
-  };
-
-  const handleSplitTransaction = async (payload: { splits: Array<{ description: string; category: string; amount: number }> }) => {
-    if (!db || !splitTx) return;
-    try {
-      await splitTransaction(db, splitTx.id, payload);
-      setRefreshTrigger((p) => p + 1);
-    } catch (err) {
-      console.error(err);
-      throw new Error((err instanceof Error && err.message) || 'Failed to split transaction');
-    }
-  };
-
-  const handleUndoSplit = async (tx: Transaction) => {
-    if (!db) return;
-
-    const confirmed = window.confirm(
-      `Undo split for this transaction group?\n\n${tx.date} | ${tx.description} | $${Math.abs(tx.amount).toFixed(2)}\n\nThis will remove split child rows and restore the original parent transaction.`
-    );
-    if (!confirmed) return;
-
-    try {
-      await undoSplitTransaction(db, tx.id);
-      setRefreshTrigger((p) => p + 1);
-    } catch (err) {
-      console.error(err);
-      alert('Failed to undo split transaction');
-    }
-  };
+  // Edits made from a drilldown refetch everything through dataVersion and sync to Drive.
+  const notify = useCallback((type: 'success' | 'error', message: string) => {
+    if (type === 'error') window.alert(message);
+  }, []);
+  const { tableActions, dialogs } = useTransactionActions({ notify });
 
   const lifestyleSignal = useMemo(() => {
     const comparablePoints = pacingData.filter(
@@ -896,11 +787,7 @@ export default function Analytics() {
             }
             data={monthTransactions}
             isLoading={isLoadingMonth}
-            onToggleOverride={handleToggleOverride}
-            onEdit={openEditModal}
-            onSplit={openSplitModal}
-            onUndoSplit={handleUndoSplit}
-            onDelete={handleDeleteTransaction}
+            {...tableActions}
           />
         </div>
       )}
@@ -923,29 +810,12 @@ export default function Analytics() {
             }
             data={categoryTransactions}
             isLoading={isLoadingCategory}
-            onToggleOverride={handleToggleOverride}
-            onEdit={openEditModal}
-            onSplit={openSplitModal}
-            onUndoSplit={handleUndoSplit}
-            onDelete={handleDeleteTransaction}
+            {...tableActions}
           />
         </div>
       )}
 
-      <TransactionModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        mode="edit"
-        initialData={selectedTx}
-        onSubmit={handleUpdateTransaction}
-      />
-
-      <SplitTransactionModal
-        isOpen={isSplitModalOpen}
-        transaction={splitTx}
-        onClose={() => setIsSplitModalOpen(false)}
-        onSubmit={handleSplitTransaction}
-      />
+      {dialogs}
 
       {/* Expanded Chart Modal */}
       {expandedChart && document.body ? createPortal(

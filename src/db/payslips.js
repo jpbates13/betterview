@@ -1,9 +1,10 @@
 // Payslips pasted from a payroll site, for the saving that never reaches your bank
 // account: pre-tax retirement, HSA and the employer's match. Parsing is pure; storage
 // lives in app_settings.
-import { saveDbToBrowser } from '../dbStorage.js';
 import { bootstrapSchema } from '../dbQueries.js';
 import { binds, queryRows, round2 } from './sql.js';
+import { readJsonSetting, writeJsonSetting } from './settings.js';
+import { todayIso } from '../dates.js';
 
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 const DATE = String.raw`(\d{1,2})-([A-Za-z]{3})-(\d{4})`;
@@ -179,30 +180,9 @@ export function checkPayslips(payslips) {
 const PAYSLIPS_KEY = 'payroll_payslips';
 const MATCH_KEY = 'payroll_match_rules';
 
-const readJson = async (db, key, fallback) => {
-  await bootstrapSchema(db);
-  const [row] = await queryRows(db, 'SELECT value FROM app_settings WHERE key = ?;', binds(key));
-  try {
-    return row ? JSON.parse(row.value) : fallback;
-  } catch {
-    return fallback;
-  }
-};
-const writeJson = async (db, key, value) => {
-  await bootstrapSchema(db);
-  if (value === null) await db.exec('DELETE FROM app_settings WHERE key = ?;', binds(key));
-  else {
-    await db.exec(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-      binds(key, JSON.stringify(value)),
-    );
-  }
-  await saveDbToBrowser(db);
-};
-
 /** Saved payslips, oldest first. */
 export async function getPayslips(db) {
-  const list = await readJson(db, PAYSLIPS_KEY, []);
+  const list = await readJsonSetting(db, PAYSLIPS_KEY, []);
   return Array.isArray(list)
     ? list.filter((p) => p?.payDate && p?.gross).map((p) => ({ ...p, id: p.id ?? p.payDate })).sort(byId)
     : [];
@@ -219,14 +199,14 @@ export async function savePayslips(db, payslips) {
   const incoming = payslips.map(stored);
   const ids = new Set(incoming.map((p) => p.id));
   const kept = (await getPayslips(db)).filter((p) => !ids.has(p.id));
-  await writeJson(db, PAYSLIPS_KEY, [...kept, ...incoming]);
+  await writeJsonSetting(db, PAYSLIPS_KEY, [...kept, ...incoming]);
 }
 
 export const savePayslip = (db, payslip) => savePayslips(db, [payslip]);
 
 export async function deletePayslip(db, id) {
   const list = (await getPayslips(db)).filter((p) => p.id !== id);
-  await writeJson(db, PAYSLIPS_KEY, list.length ? list : null);
+  await writeJsonSetting(db, PAYSLIPS_KEY, list.length ? list : null);
 }
 
 /**
@@ -236,7 +216,7 @@ export async function deletePayslip(db, id) {
  * next January.
  */
 export async function getMatchRules(db) {
-  const rules = await readJson(db, MATCH_KEY, []);
+  const rules = await readJsonSetting(db, MATCH_KEY, []);
   return Array.isArray(rules) ? rules.filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r?.from)).sort((a, b) => a.from.localeCompare(b.from)) : [];
 }
 
@@ -253,7 +233,7 @@ export async function setMatchRules(db, rules) {
     }
     return rule;
   });
-  await writeJson(db, MATCH_KEY, clean.length ? clean : null);
+  await writeJsonSetting(db, MATCH_KEY, clean.length ? clean : null);
 }
 
 // ── What payroll adds ───────────────────────────────────────────────────────────
@@ -303,7 +283,7 @@ export function payrollPerMonth(payslips, rules) {
  * Each year's totals from the latest payslip saved for it (its year-to-date column), with
  * the match. `complete` when that payslip is from late December.
  */
-export function payrollByYear(payslips, rules, today = new Date().toISOString().slice(0, 10)) {
+export function payrollByYear(payslips, rules, today = todayIso()) {
   const byYear = new Map();
   for (const p of payslips) byYear.set(p.payDate.slice(0, 4), [...(byYear.get(p.payDate.slice(0, 4)) ?? []), p]);
   return [...byYear.entries()].map(([year, slips]) => {

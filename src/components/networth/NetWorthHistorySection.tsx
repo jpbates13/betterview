@@ -3,12 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import type { FormEvent } from 'react';
 import { ClipboardPaste, LineChart as LineChartIcon, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
-  addOutsideAccounts, deleteNetWorthPoint, doubleCountedAccounts, getCategoryOverrides, getNetWorthHistory, getOutsideAccounts, importNetWorthPoints,
-  pointBefore, saveNetWorthSnapshot, setCategoryOverride, setNetWorthPoint,
+  deleteNetWorthPoint, doubleCountedAccounts, getNetWorthView, importNetWorthPoints, pointBefore, saveNetWorthSnapshot, setCategoryOverride, setNetWorthPoint,
 } from '../../db/netWorth.js';
-import {
-  applyCategoryOverrides, CATEGORY_CHOICES, outsideKey, unifyAccounts, withOutsideCategories,
-} from '../../db/netWorthSeries.js';
+import { applyCategoryOverrides, CATEGORY_CHOICES, outsideKey } from '../../db/netWorthSeries.js';
 import { parseFidelityNetWorth, parseNetWorthHistory } from '../../db/netWorthParser.js';
 import { Empty, ErrorNote, Kpi, Loading, Section, SuccessNote } from '../planning/ui';
 import {
@@ -73,15 +70,8 @@ function ChangeKpi({ history, days, label }: { history: NetWorthHistoryPoint[]; 
 export default function NetWorthHistorySection() {
   const today = todayIso();
   // Every total below includes the accounts outside Fidelity; `recorded` is the figure as saved.
-  const load = useCallback(
-    async (db: DbApi) => {
-      // Snapshots keep Fidelity's categories; the ones you picked are laid over them here.
-      const overrides = await getCategoryOverrides(db);
-      const history = unifyAccounts(await getNetWorthHistory(db)).map((p) => applyCategoryOverrides(p, overrides));
-      return { history: withOutsideCategories(addOutsideAccounts(history, await getOutsideAccounts(db)), overrides), overrides };
-    },
-    [],
-  );
+  // Snapshots keep Fidelity's categories; the ones you picked are laid over them.
+  const load = useCallback((db: DbApi) => getNetWorthView(db), []);
   const { data: loaded, isLoading, error: loadError } = useDbData(load, { history: [] as NetWorthWithOutside[], overrides: {} as Record<string, string> });
   const { history, overrides } = loaded;
   const mutate = useMutation();

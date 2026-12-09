@@ -2,25 +2,12 @@
 // Excel workbook and the PDF summary). Reads only; uses the same rules as the pages.
 import { getAnalyticsSettingsConfig, getCategoryNetSpending, getSpendingTrend, getTransactions } from '../dbQueries.js';
 import { detectRecurringCharges, getTagSummary, savingsRate } from './features.js';
-import {
-  addOutsideAccounts, getCategoryOverrides, getLoanOrigin, getLoanRate, getNetWorthGoal, getNetWorthHistory, getOutsideAccounts,
-} from './netWorth.js';
-import {
-  applyCategoryOverrides, bandTotals, loanSchedule, loanSeries, monthlyChanges, unifyAccounts, valueOn, viewTotals, withOutsideCategories,
-} from './netWorthSeries.js';
+import { getLoanOrigin, getLoanRate, getNetWorthGoal, getNetWorthView } from './netWorth.js';
+import { bandTotals, loanSchedule, loanSeries, monthlyChanges, valueOn, viewTotals } from './netWorthSeries.js';
 import { getMatchRules, getPayslips, matchParts, paycheckBreakdown, payrollByMonth } from './payslips.js';
 import { round2 } from './sql.js';
 import { transactionStatus } from '../transactionsCsv.js';
-
-/**
- * Net worth history as the Net worth tab shows it: your category choices laid over the
- * Fidelity snapshots, and the accounts outside Fidelity added on.
- */
-export async function getNetWorthView(db) {
-  const overrides = await getCategoryOverrides(db);
-  const history = unifyAccounts(await getNetWorthHistory(db)).map((p) => applyCategoryOverrides(p, overrides));
-  return { history: withOutsideCategories(addOutsideAccounts(history, await getOutsideAccounts(db)), overrides), overrides };
-}
+import { todayIso } from '../dates.js';
 
 const monthsBetween = (start, end) => {
   const months = [];
@@ -42,7 +29,7 @@ const sum = (list, get) => round2(list.reduce((s, x) => s + (Number(get(x)) || 0
  * The report for `start`..`end` (ISO dates, both included). Plain data: every figure is
  * a number or null, every date an ISO string.
  */
-export async function buildReport(db, { start, end, today = new Date().toISOString().slice(0, 10) }) {
+export async function buildReport(db, { start, end, today = todayIso() }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(end || '')) throw new Error('Choose a start and end date.');
   if (start > end) throw new Error('The start date is after the end date.');
   const months = monthsBetween(start, end);

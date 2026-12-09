@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { csvFile, makeDb, visibleRows } from './testDb.js';
 import * as q from '../src/dbQueries.js';
 import { importCsvToDatabase } from '../src/csvImporter.js';
-import { getBrokenSplits } from '../src/db/features.js';
+import { getBrokenSplits, linkReimbursement } from '../src/db/features.js';
 
 const header = 'Date,Description,Amount,Account,Category\n';
 
@@ -23,6 +23,16 @@ describe('manual splits', () => {
     await expect(q.deleteTransaction(db, half)).rejects.toThrow(/part of a split/);
     await q.undoSplitTransaction(db, half);
     expect(visibleRows(db)).toEqual([['COSTCO', -100, 'S']]);
+  });
+  it('moves a credit linked to a half back to the whole payment when the split is undone', async () => {
+    const db = makeDb();
+    await q.bootstrapSchema(db);
+    const { id } = await q.createTransaction(db, { date: '2026-03-01', description: 'DINNER', amount: -100, account: 'C', category: 'Food' });
+    const { created_ids: [half] } = await q.splitTransaction(db, id, { splits: [{ category: 'Food', amount: -60 }, { category: 'Gift', amount: -40 }] });
+    const { id: credit } = await q.createTransaction(db, { date: '2026-03-02', description: 'PAYBACK', amount: 60, account: 'C', category: 'Transfer' });
+    await linkReimbursement(db, credit, half);
+    await q.undoSplitTransaction(db, half);
+    expect(db.raw.exec('SELECT reimburses_id FROM transactions WHERE id = ?', [credit])[0].values).toEqual([[id]]);
   });
 });
 
