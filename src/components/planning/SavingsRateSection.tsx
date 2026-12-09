@@ -22,15 +22,15 @@ const SPENT_COLOR = '#64748B';
 const RATE_COLOR = '#93C5FD';
 const CUMULATIVE_COLOR = '#1D4ED8';
 const PAYROLL_COLOR = '#8b5cf6';
-const WITHHELD_COLOR = '#CBD5E1';
+const GROSS_COLOR = '#C4B5FD';
+const GROSS_CUMULATIVE_COLOR = '#6D28D9';
 
 const PERIOD_LABELS: Record<SavingsPeriod, string> = {
   '6m': '6M', ytd: 'YTD', '1y': '1Y', '2y': '2Y', '3y': '3Y', '5y': '5Y', all: 'All', custom: 'Custom',
 };
 const PERIOD_KEY = 'betterview.savingsRatePeriod';
 
-type Basis = 'takehome' | 'gross';
-type StoredPeriod = { period: SavingsPeriod; from: string; to: string; basis?: Basis };
+type StoredPeriod = { period: SavingsPeriod; from: string; to: string };
 
 const readStoredPeriod = (today: string): StoredPeriod => {
   const now = today.slice(0, 7);
@@ -38,7 +38,7 @@ const readStoredPeriod = (today: string): StoredPeriod => {
   try {
     const saved = JSON.parse(localStorage.getItem(PERIOD_KEY) || 'null');
     if (saved && SAVINGS_PERIODS.includes(saved.period)) {
-      return { period: saved.period, from: saved.from || fallback.from, to: saved.to || now, basis: saved.basis === 'gross' ? 'gross' : 'takehome' };
+      return { period: saved.period, from: saved.from || fallback.from, to: saved.to || now };
     }
   } catch {
     // Ignore a bad or missing saved choice.
@@ -87,22 +87,27 @@ export default function SavingsRateSection() {
   // Payroll saving (retirement, HSA and match from payslips) never reaches the bank, so
   // it's added to both what came in and what was saved.
   const hasPayroll = Object.keys(data.payroll).length > 0;
-  // Gross needs payslips with taxes on them, and always counts payroll saving (it's part of gross pay).
+  const counting = hasPayroll && withPayroll;
+  // Gross (on pay before taxes and deductions) is drawn alongside when payslips carry taxes. It
+  // always counts payroll saving, since that's part of gross pay.
   const hasGross = hasPayroll && Object.keys(data.withheld).length > 0;
-  const gross = hasGross && choice.basis === 'gross';
-  const counting = hasPayroll && (withPayroll || gross);
-  const payrollIn = (month: string) => (counting ? data.payroll[month] ?? 0 : 0);
-  const withheldIn = (month: string) => (gross ? data.withheld[month] ?? 0 : 0);
   const rate = grossSavingsRate;
   const series = withCumulativeSavingsRate(data.series.map((p) => {
-    const payroll = payrollIn(p.month);
-    const withheld = withheldIn(p.month);
-    return { ...p, payroll, withheld, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll, withheld) : null };
+    const payroll = counting ? data.payroll[p.month] ?? 0 : 0;
+    return { ...p, payroll, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll) : null };
   }));
+  const grossSeries = hasGross
+    ? withCumulativeSavingsRate(data.series.map((p) => {
+      const payroll = data.payroll[p.month] ?? 0;
+      const withheld = data.withheld[p.month] ?? 0;
+      return { ...p, payroll, withheld, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll, withheld) : null };
+    }))
+    : [];
   const year = today.slice(0, 4);
-  const yearPayroll = counting ? Object.entries(data.payroll).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0) : 0;
-  const yearWithheld = gross ? Object.entries(data.withheld).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0) : 0;
-  const yearRate = data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll, yearWithheld) : null;
+  const sumYear = (byMonth: Record<string, number>) => Object.entries(byMonth).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0);
+  const yearPayroll = counting ? sumYear(data.payroll) : 0;
+  const yearRate = data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll) : null;
+  const yearGross = hasGross && data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, sumYear(data.payroll), sumYear(data.withheld)) : null;
 
   const current = series[series.length - 1];
   const first = series[0];
@@ -110,16 +115,22 @@ export default function SavingsRateSection() {
   const endsThisMonth = !current || current.month === today.slice(0, 7);
   const rangeTitle = first && current ? periodTitle(period, first.month, current.month, months) : '';
   const totals = series.reduce(
-    (acc, p) => ({ income: acc.income + p.income, spent: acc.spent + p.spent, payroll: acc.payroll + p.payroll, withheld: acc.withheld + p.withheld }),
-    { income: 0, spent: 0, payroll: 0, withheld: 0 },
+    (acc, p) => ({ income: acc.income + p.income, spent: acc.spent + p.spent, payroll: acc.payroll + p.payroll }),
+    { income: 0, spent: 0, payroll: 0 },
   );
-  const rangeRate = totals.income > 0 ? rate(totals.income, totals.spent, totals.payroll, totals.withheld) : null;
+  const rangeRate = totals.income > 0 ? rate(totals.income, totals.spent, totals.payroll) : null;
+  const grossCurrent = grossSeries[grossSeries.length - 1];
+  const grossNote = (value: number | null | undefined) => (hasGross ? `${percent(value ?? null)} of gross` : '');
+  const withGross = (hint: string, value: number | null | undefined) => (hasGross ? `${hint} · ${grossNote(value)}` : hint);
+  const pct = (v: number | null | undefined) => (v === null || v === undefined ? null : Math.round(v * 1000) / 10);
   const hasData = series.some((p) => p.income > 0 || p.spent > 0);
-  const chartData = series.map((p) => ({
+  const chartData = series.map((p, i) => ({
     ...p,
     label: monthLabel(p.month),
-    ratePct: p.savingsRate === null ? null : Math.round(p.savingsRate * 1000) / 10,
-    cumulativePct: p.cumulativeRate === null ? null : Math.round(p.cumulativeRate * 1000) / 10,
+    ratePct: pct(p.savingsRate),
+    cumulativePct: pct(p.cumulativeRate),
+    grossPct: pct(grossSeries[i]?.savingsRate),
+    grossCumulativePct: pct(grossSeries[i]?.cumulativeRate),
   }));
   const pickPeriod = (next: SavingsPeriod) => setChoice((prev) => {
     if (next !== 'custom' || prev.period === 'custom' || !first || !current) return { ...prev, period: next };
@@ -131,29 +142,12 @@ export default function SavingsRateSection() {
     <Section
       icon={PiggyBank}
       title="Savings rate"
-      description={gross
-        ? 'Share of gross pay (before taxes and deductions, plus the match) that was saved: in the bank after spending, or through payroll.'
-        : counting
+      description={counting
         ? 'Share of take-home pay plus payroll saving (retirement, HSA and match from your payslips) left after spending.'
         : 'Share of income left after spending. Uses the same income and spending rules as Analytics.'}
       action={(
         <div className="flex flex-wrap items-center justify-end gap-2">
-        {hasGross && (
-          <div className="inline-flex bg-gray-100 p-1 rounded-lg" role="group" aria-label="Rate on">
-            {(['takehome', 'gross'] as const).map((b) => (
-              <button
-                key={b}
-                type="button"
-                onClick={() => setChoice((prev) => ({ ...prev, basis: b }))}
-                aria-pressed={(choice.basis ?? 'takehome') === b}
-                className={`px-2 py-1.5 text-sm font-medium rounded-md whitespace-nowrap ${(choice.basis ?? 'takehome') === b ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-              >
-                {b === 'gross' ? 'Gross' : 'Take-home'}
-              </button>
-            ))}
-          </div>
-        )}
-        {hasPayroll && !gross && (
+        {hasPayroll && (
           <label className="inline-flex items-center gap-1.5 text-xs text-gray-600">
             <input type="checkbox" checked={withPayroll} onChange={(e) => setWithPayroll(e.target.checked)} />
             Count payroll saving
@@ -212,19 +206,19 @@ export default function SavingsRateSection() {
               label={endsThisMonth ? 'This month' : monthLabel(current?.month ?? today.slice(0, 7), 'long')}
               value={percent(current?.savingsRate ?? null)}
               tone={rateTone(current?.savingsRate ?? null)}
-              hint={current ? `${moneyWhole(current.saved)} saved${endsThisMonth ? ' so far' : ''}` : undefined}
+              hint={current ? withGross(`${moneyWhole(current.saved)} saved${endsThisMonth ? ' so far' : ''}`, grossCurrent?.savingsRate) : undefined}
             />
             <Kpi
               label={`${year} so far`}
               value={percent(yearRate)}
               tone={rateTone(yearRate)}
-              hint={`${moneyWhole(data.yearIncome - data.yearSpent + yearPayroll)} saved`}
+              hint={withGross(`${moneyWhole(data.yearIncome - data.yearSpent + yearPayroll)} saved`, yearGross)}
             />
             <Kpi
               label={rangeTitle}
               value={percent(rangeRate)}
               tone={rateTone(rangeRate)}
-              hint={`${moneyWhole(totals.income - totals.spent + totals.payroll)} saved${counting ? `, ${moneyWhole(totals.payroll)} of it through payroll` : ''}`}
+              hint={withGross(`${moneyWhole(totals.income - totals.spent + totals.payroll)} saved${counting ? `, ${moneyWhole(totals.payroll)} of it through payroll` : ''}`, grossCurrent?.cumulativeRate)}
             />
           </div>
 
@@ -238,8 +232,7 @@ export default function SavingsRateSection() {
                 <Tooltip formatter={(value, name) => [money(Number(value)), name]} cursor={{ fill: '#F3F4F6' }} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="income" name={counting ? 'Take-home income' : 'Income'} stackId="in" fill={INCOME_COLOR} radius={counting ? undefined : [4, 4, 0, 0]} maxBarSize={24} />
-                {counting && <Bar dataKey="payroll" name="Payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={gross ? undefined : [4, 4, 0, 0]} maxBarSize={24} />}
-                {gross && <Bar dataKey="withheld" name="Taxes and deductions" stackId="in" fill={WITHHELD_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
+                {counting && <Bar dataKey="payroll" name="Payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
                 <Bar dataKey="spent" name="Spending" fill={SPENT_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>
@@ -255,15 +248,17 @@ export default function SavingsRateSection() {
                 <ReferenceLine y={0} stroke="#9CA3AF" />
                 <Tooltip formatter={(value, name) => [value === null || value === undefined ? '—' : `${value}%`, name]} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Line type="monotone" dataKey="ratePct" name="That month" stroke={RATE_COLOR} strokeWidth={1.5} dot={months <= 24 ? { r: 2.5 } : false} activeDot={{ r: 4 }} connectNulls={false} />
-                <Line type="monotone" dataKey="cumulativePct" name="Cumulative" stroke={CUMULATIVE_COLOR} strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} connectNulls />
+                <Line type="monotone" dataKey="ratePct" name={hasGross ? 'Take-home, that month' : 'That month'} stroke={RATE_COLOR} strokeWidth={1.5} dot={months <= 24 ? { r: 2.5 } : false} activeDot={{ r: 4 }} connectNulls={false} />
+                <Line type="monotone" dataKey="cumulativePct" name={hasGross ? 'Take-home, cumulative' : 'Cumulative'} stroke={CUMULATIVE_COLOR} strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} connectNulls />
+                {hasGross && <Line type="monotone" dataKey="grossPct" name="Gross, that month" stroke={GROSS_COLOR} strokeWidth={1.5} strokeDasharray="4 3" dot={false} activeDot={{ r: 4 }} connectNulls={false} />}
+                {hasGross && <Line type="monotone" dataKey="grossCumulativePct" name="Gross, cumulative" stroke={GROSS_CUMULATIVE_COLOR} strokeWidth={2.5} dot={false} activeDot={{ r: 5 }} connectNulls />}
               </LineChart>
             </ResponsiveContainer>
           </div>
           <p className="text-xs text-gray-500 mt-2">
             Cumulative is everything saved since {first ? monthLabel(first.month, 'long') : 'the start'} over everything that came in, so it settles where single months swing. Its last point is the period figure above. Months with no income have no monthly rate.
-            {gross && ' Gross adds back what payslips took out for taxes and deductions; income that never shows on a payslip counts as it reached the bank.'}
-            {gross && data.withheldMissing > 0 && ` ${data.withheldMissing} payslip${data.withheldMissing === 1 ? ' was' : 's were'} saved before taxes were kept, so ${data.withheldMissing === 1 ? 'its' : 'their'} taxes are missing here; re-import payslips.txt to fill them in.`}
+            {hasGross && ' Gross is on pay before taxes and deductions (plus the match, with payroll saving always counted): it adds back what payslips took out for taxes and deductions; income that never shows on a payslip counts as it reached the bank.'}
+            {hasGross && data.withheldMissing > 0 && ` ${data.withheldMissing} payslip${data.withheldMissing === 1 ? ' was' : 's were'} saved before taxes were kept, so ${data.withheldMissing === 1 ? 'its' : 'their'} taxes are missing here; re-import payslips.txt to fill them in.`}
           </p>
         </>
       )}
