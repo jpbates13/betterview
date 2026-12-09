@@ -88,8 +88,9 @@ export default function SavingsRateSection() {
   // it's added to both what came in and what was saved.
   const hasPayroll = Object.keys(data.payroll).length > 0;
   const counting = hasPayroll && withPayroll;
-  // Gross (on pay before taxes and deductions) is drawn alongside when payslips carry taxes. It
-  // always counts payroll saving, since that's part of gross pay.
+  // Gross (on pay before taxes and deductions) is drawn alongside when payslips carry taxes.
+  // Payroll saving is always part of gross pay; with "Count payroll saving" off it counts as
+  // earned but not saved, so the gross rate is bank saving over gross pay.
   const hasGross = hasPayroll && Object.keys(data.withheld).length > 0;
   const rate = grossSavingsRate;
   const series = withCumulativeSavingsRate(data.series.map((p) => {
@@ -98,8 +99,9 @@ export default function SavingsRateSection() {
   }));
   const grossSeries = hasGross
     ? withCumulativeSavingsRate(data.series.map((p) => {
-      const payroll = data.payroll[p.month] ?? 0;
-      const withheld = data.withheld[p.month] ?? 0;
+      const payslipSaving = data.payroll[p.month] ?? 0;
+      const payroll = counting ? payslipSaving : 0;
+      const withheld = (data.withheld[p.month] ?? 0) + (counting ? 0 : payslipSaving);
       return { ...p, payroll, withheld, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll, withheld) : null };
     }))
     : [];
@@ -107,7 +109,9 @@ export default function SavingsRateSection() {
   const sumYear = (byMonth: Record<string, number>) => Object.entries(byMonth).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0);
   const yearPayroll = counting ? sumYear(data.payroll) : 0;
   const yearRate = data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll) : null;
-  const yearGross = hasGross && data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, sumYear(data.payroll), sumYear(data.withheld)) : null;
+  const yearGross = hasGross && data.yearIncome > 0
+    ? rate(data.yearIncome, data.yearSpent, yearPayroll, sumYear(data.withheld) + (counting ? 0 : sumYear(data.payroll)))
+    : null;
 
   const current = series[series.length - 1];
   const first = series[0];
@@ -258,7 +262,7 @@ export default function SavingsRateSection() {
           </div>
           <p className="text-xs text-gray-500 mt-2">
             Cumulative is everything saved since {first ? monthLabel(first.month, 'long') : 'the start'} over everything that came in, so it settles where single months swing. Its last point is the period figure above. Months with no income have no monthly rate.
-            {hasGross && ' Gross is on pay before taxes and deductions (plus the match, with payroll saving always counted): it adds back what payslips took out for taxes and deductions; income that never shows on a payslip counts as it reached the bank.'}
+            {hasGross && ` Gross is on pay before taxes and deductions, plus the match: it adds back what payslips took out${counting ? '' : ', with payroll saving counted as pay but not as saved'}; income that never shows on a payslip counts as it reached the bank.`}
             {hasGross && data.withheldMissing > 0 && ` ${data.withheldMissing} payslip${data.withheldMissing === 1 ? ' was' : 's were'} saved before taxes were kept, so ${data.withheldMissing === 1 ? 'its' : 'their'} taxes are missing here; re-import payslips.txt to fill them in.`}
           </p>
         </>
