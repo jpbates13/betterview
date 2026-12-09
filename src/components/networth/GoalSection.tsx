@@ -10,7 +10,7 @@ import {
   DEFAULT_RETURNS, growthOutlook, loanSchedule, loanSeries, trendPerMonth, viewTotals, withoutHomeEquity,
 } from '../../db/netWorthSeries.js';
 import { getMonthlySavingsRate, getSplitSetAside } from '../../db/features.js';
-import { getMatchRules, getPayslips, payrollPerMonth } from '../../db/payslips.js';
+import { getEmployerHsa, getMatchRules, getPayslips, payrollPerMonth } from '../../db/payslips.js';
 import { ErrorNote, Kpi, Section } from '../planning/ui';
 import {
   errorMessage, inputClass, money, moneyWhole, primaryButtonClass, secondaryButtonClass, todayIso, useDbData, useMutation,
@@ -60,7 +60,7 @@ export default function GoalSection({ history: allHistory }: { history: NetWorth
       fromTransactions: withTransactions.length
         ? { perMonth: withTransactions.reduce((sum, m) => sum + m.saved, 0) / withTransactions.length, months: withTransactions.length }
         : null,
-      payroll: payrollPerMonth(await getPayslips(db), await getMatchRules(db)),
+      payroll: payrollPerMonth(await getPayslips(db), await getMatchRules(db), await getEmployerHsa(db)),
       // Extra principal a split payment already moved out of spending (so it's in the
       // transaction saving above).
       setAside: months.length ? await getSplitSetAside(db, { start: `${months[0].month}-01`, end }) : null,

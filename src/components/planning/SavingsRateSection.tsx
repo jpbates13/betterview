@@ -7,7 +7,7 @@ import {
   getMonthlySavingsRate, getYearSummary, grossSavingsRate, savingsPeriodMonths, SAVINGS_PERIODS, withCumulativeSavingsRate,
 } from '../../db/features.js';
 import type { SavingsPeriod } from '../../db/features.js';
-import { getFirstTransactionDate, getMatchRules, getPayslips, matchByMonth, payrollByMonth, withheldByMonth } from '../../db/payslips.js';
+import { getEmployerHsa, getFirstTransactionDate, getMatchRules, getPayslips, matchByMonth, payrollByMonth, withheldByMonth } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Loading, Section } from './ui';
 import { money, moneyWhole, monthLabel, percent, todayIso, useDbData } from './shared';
 import type { DbApi, MonthlySavings } from '../../types';
@@ -72,16 +72,17 @@ export default function SavingsRateSection() {
   const load = useCallback(async (db: DbApi): Promise<Data> => {
     const first = period === 'all' ? await getFirstTransactionDate(db) : null;
     const range = savingsPeriodMonths(period, { today, firstMonth: first?.slice(0, 7) ?? null, from: choice.from, to: choice.to });
-    const [series, year, payslips, rules] = await Promise.all([
+    const [series, year, payslips, rules, employerHsa] = await Promise.all([
       getMonthlySavingsRate(db, { from: range.from, to: range.to }),
       getYearSummary(db, Number(today.slice(0, 4))),
       getPayslips(db),
       getMatchRules(db),
+      getEmployerHsa(db),
     ]);
     const withheld = withheldByMonth(payslips);
     return {
       series, yearIncome: year.income, yearSpent: year.netSpent,
-      payroll: payrollByMonth(payslips, rules), match: matchByMonth(payslips, rules), withheld: withheld.months, withheldMissing: withheld.missing,
+      payroll: payrollByMonth(payslips, rules, employerHsa), match: matchByMonth(payslips, rules, employerHsa), withheld: withheld.months, withheldMissing: withheld.missing,
     };
   }, [period, choice.from, choice.to, today]);
   const { data, isLoading, error } = useDbData(load, { series: [], yearIncome: 0, yearSpent: 0, payroll: {}, match: {}, withheld: {}, withheldMissing: 0 } as Data);
@@ -161,7 +162,7 @@ export default function SavingsRateSection() {
       icon={PiggyBank}
       title="Savings rate"
       description={counting
-        ? `Share of take-home pay plus payroll saving (retirement and HSA${matchCounts ? ' and the employer match' : ''} from your payslips) left after spending.`
+        ? `Share of take-home pay plus payroll saving (retirement and HSA${matchCounts ? ', plus the employer match and HSA deposit' : ''} from your payslips) left after spending.`
         : 'Share of income left after spending. Uses the same income and spending rules as Analytics.'}
       action={(
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -174,7 +175,7 @@ export default function SavingsRateSection() {
         {hasPayroll && hasMatch && (
           <label className={`inline-flex items-center gap-1.5 text-xs ${counting ? 'text-gray-600' : 'text-gray-400'}`}>
             <input type="checkbox" checked={withMatch && counting} disabled={!counting} onChange={(e) => setWithMatch(e.target.checked)} />
-            Include employer match
+            Include employer match & HSA
           </label>
         )}
         <div className="inline-flex bg-gray-100 p-1 rounded-lg" role="group" aria-label="Period shown">
@@ -242,7 +243,7 @@ export default function SavingsRateSection() {
               label={rangeTitle}
               value={percent(rangeRate)}
               tone={rateTone(rangeRate)}
-              hint={withGross(`${moneyWhole(totals.income - totals.spent + totals.payroll)} saved${counting ? `, ${moneyWhole(totals.payroll)} of it through payroll${matchCounts && totalMatch > 0 ? `, ${moneyWhole(totalMatch)} of that the match` : ''}` : ''}`, grossCurrent?.cumulativeRate)}
+              hint={withGross(`${moneyWhole(totals.income - totals.spent + totals.payroll)} saved${counting ? `, ${moneyWhole(totals.payroll)} of it through payroll${matchCounts && totalMatch > 0 ? `, ${moneyWhole(totalMatch)} of that from your employer` : ''}` : ''}`, grossCurrent?.cumulativeRate)}
             />
           </div>
 
@@ -257,7 +258,7 @@ export default function SavingsRateSection() {
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="income" name={counting ? 'Take-home income' : 'Income'} stackId="in" fill={INCOME_COLOR} radius={counting ? undefined : [4, 4, 0, 0]} maxBarSize={24} />
                 {counting && <Bar dataKey="ownPayroll" name="Your payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={matchCounts ? undefined : [4, 4, 0, 0]} maxBarSize={24} />}
-                {matchCounts && <Bar dataKey="matchPart" name="Employer match" stackId="in" fill={MATCH_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
+                {matchCounts && <Bar dataKey="matchPart" name="Employer match & HSA" stackId="in" fill={MATCH_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
                 <Bar dataKey="spent" name="Spending" fill={SPENT_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>
@@ -282,7 +283,7 @@ export default function SavingsRateSection() {
           </div>
           <p className="text-xs text-gray-500 mt-2">
             Cumulative is everything saved since {first ? monthLabel(first.month, 'long') : 'the start'} over everything that came in, so it settles where single months swing. Its last point is the period figure above. Months with no income have no monthly rate.
-            {hasGross && ` Gross is on pay before taxes and deductions${matchCounts ? ', plus the match' : ''}: it adds back what payslips took out${counting ? '' : ', with payroll saving counted as pay but not as saved'}; income that never shows on a payslip counts as it reached the bank.`}
+            {hasGross && ` Gross is on pay before taxes and deductions${matchCounts ? ", plus the employer's match and HSA deposit" : ''}: it adds back what payslips took out${counting ? '' : ', with payroll saving counted as pay but not as saved'}; income that never shows on a payslip counts as it reached the bank.`}
             {hasGross && data.withheldMissing > 0 && ` ${data.withheldMissing} payslip${data.withheldMissing === 1 ? ' was' : 's were'} saved before taxes were kept, so ${data.withheldMissing === 1 ? 'its' : 'their'} taxes are missing here; re-import payslips.txt to fill them in.`}
           </p>
         </>

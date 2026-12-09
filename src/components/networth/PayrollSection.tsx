@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Briefcase, ClipboardPaste, Plus, Trash2, X } from 'lucide-react';
 import {
-  checkPayslips, deletePayslip, getDeposits, getFirstTransactionDate, getMatchRules, getPayslips, matchDeposits, parsePayslips, payrollByYear,
-  payrollPerMonth, savePayslips, setMatchRules,
+  checkPayslips, deletePayslip, getDeposits, getEmployerHsa, getFirstTransactionDate, getMatchRules, getPayslips, matchDeposits, parsePayslips,
+  payrollByYear, payrollPerMonth, savePayslips, setEmployerHsa, setMatchRules,
 } from '../../db/payslips.js';
 import type { MatchRule, Payslip } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Section } from '../planning/ui';
@@ -31,16 +31,19 @@ export default function PayrollSection() {
     const deposits = checkable.length
       ? await getDeposits(db, { start: since ?? '', end: `${checkable[checkable.length - 1].payDate.slice(0, 10)}~` })
       : [];
-    return { payslips, rules: await getMatchRules(db), deposits: { ...matchDeposits(checkable, deposits), since } };
+    return {
+      payslips, rules: await getMatchRules(db), employerHsa: await getEmployerHsa(db), deposits: { ...matchDeposits(checkable, deposits), since },
+    };
   }, []);
-  const { data: { payslips, rules, deposits }, error: loadError } = useDbData(load, {
-    payslips: [] as Payslip[], rules: [] as MatchRule[], deposits: { matched: [], unmatched: [], since: null } as ReturnType<typeof matchDeposits> & { since: string | null },
+  const { data: { payslips, rules, employerHsa, deposits }, error: loadError } = useDbData(load, {
+    payslips: [] as Payslip[], rules: [] as MatchRule[], employerHsa: {} as Record<string, number>, deposits: { matched: [], unmatched: [], since: null } as ReturnType<typeof matchDeposits> & { since: string | null },
   });
   const mutate = useMutation();
   const [error, setError] = useState('');
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState('');
   const [ruleDraft, setRuleDraft] = useState<RuleDraft[] | null>(null);
+  const [hsaDraft, setHsaDraft] = useState<{ year: string; amount: string }[] | null>(null);
   const parsed = useMemo(() => (text.trim() ? parsePayslips(text) : null), [text]);
   // Checked alongside what's saved (so a gap shows), but only the new payslips are reported.
   const issues = useMemo(() => {
@@ -50,8 +53,9 @@ export default function PayrollSection() {
     return checkPayslips(all).filter((issue) => incoming.has(issue.payDate));
   }, [parsed, payslips]);
   const [showAll, setShowAll] = useState(false);
-  const perMonth = payrollPerMonth(payslips, rules);
-  const years = payrollByYear(payslips, rules);
+  const perMonth = payrollPerMonth(payslips, rules, employerHsa);
+  const years = payrollByYear(payslips, rules, undefined, employerHsa);
+  const hsaYears = Object.entries(employerHsa).sort(([a], [b]) => a.localeCompare(b));
 
   const run = async (action: (db: DbApi) => Promise<void>, failure: string) => {
     try {
@@ -76,6 +80,18 @@ export default function PayrollSection() {
   const editRules = () => setRuleDraft(rules.length
     ? rules.map((r) => ({ from: r.from, rate: String(r.rate), upTo: String(r.upTo), guaranteed: String(r.guaranteed), paid: r.paid ?? 'paycheck' }))
     : [{ from: '', rate: '', upTo: '', guaranteed: '', paid: 'paycheck' }]);
+  const saveHsa = async () => {
+    if (!hsaDraft) return;
+    const byYear = Object.fromEntries(hsaDraft.filter((r) => r.year.trim() || r.amount.trim()).map((r) => [r.year.trim(), r.amount]));
+    if (hsaDraft.some((r) => r.amount.trim() && !r.year.trim())) {
+      setError('Enter the year for each HSA amount.');
+      return;
+    }
+    if (await run((db) => setEmployerHsa(db, byYear), 'Could not save the HSA contribution.')) setHsaDraft(null);
+  };
+  const editHsa = () => setHsaDraft(hsaYears.length
+    ? hsaYears.map(([year, amount]) => ({ year, amount: String(amount) }))
+    : [{ year: new Date().getFullYear().toString(), amount: '' }]);
   const setRule = (i: number, change: Partial<RuleDraft>) => setRuleDraft((d) => d && d.map((r, j) => (j === i ? { ...r, ...change } : r)));
 
   return (
@@ -171,7 +187,11 @@ export default function PayrollSection() {
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4">
           <Kpi label="Payroll saving" value={`${moneyWhole(perMonth.total)}/mo`} hint={`From the payslip of ${dateLabel(perMonth.asOf)}`} tone="good" />
           <Kpi label="Retirement" value={`${moneyWhole(perMonth.retirement)}/mo`} />
-          <Kpi label="HSA" value={`${moneyWhole(perMonth.hsa)}/mo`} />
+          <Kpi
+            label="HSA"
+            value={`${moneyWhole(perMonth.hsa + perMonth.employerHsa)}/mo`}
+            hint={perMonth.employerHsa > 0 ? `${moneyWhole(perMonth.employerHsa)}/mo of it the employer's January deposit` : undefined}
+          />
           <Kpi label="Employer match" value={rules.length ? `${moneyWhole(perMonth.match)}/mo` : '—'} hint={rules.length ? 'Worked out from the match below' : 'Add the match below'} />
         </div>
       )}
@@ -200,7 +220,10 @@ export default function PayrollSection() {
                     </td>
                     <td className="px-1 py-1.5 text-gray-700">{moneyWhole(y.gross)}</td>
                     <td className="px-1 py-1.5 text-gray-700">{moneyWhole(y.retirement)}</td>
-                    <td className="px-1 py-1.5 text-gray-700">{moneyWhole(y.hsa)}</td>
+                    <td className="px-1 py-1.5 text-gray-700">
+                      {moneyWhole(y.hsa + y.employerHsa)}
+                      {y.employerHsa > 0 && <span className="block text-xs text-gray-500">{moneyWhole(y.employerHsa)} from employer</span>}
+                    </td>
                     <td className="px-1 py-1.5 text-gray-700">
                       {rules.length ? moneyWhole(y.match) : '—'}
                       {y.pending > 0 && <span className="block text-xs text-gray-500">{moneyWhole(y.pending)} due {monthLabel(y.pendingMonth)}</span>}
@@ -265,6 +288,47 @@ export default function PayrollSection() {
             <button type="button" className={secondaryButtonClass} onClick={() => setRuleDraft(null)}>Cancel</button>
           </div>
           <p className="text-xs text-gray-500">The match is worked out on gross pay, so bonuses and reimbursements count toward it. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
+        </div>
+      )}
+
+      <div className="flex items-baseline justify-between mb-1">
+        <h3 className="text-sm font-semibold text-gray-700">Employer HSA contribution</h3>
+        {!hsaDraft && <button type="button" className={secondaryButtonClass} onClick={editHsa}>{hsaYears.length ? 'Edit' : 'Add'}</button>}
+      </div>
+      {!hsaDraft && (
+        <p className="text-sm text-gray-700 mb-3">
+          {hsaYears.length
+            ? `${hsaYears.map(([year, amount]) => `${moneyWhole(amount)} in January ${year}`).join(', ')}.`
+            : <span className="text-gray-500">Not set. A lump sum your employer puts in your HSA each January, which payslips don't show.</span>}
+        </p>
+      )}
+      {hsaDraft && (
+        <div className="mb-4 rounded-xl border border-gray-200 bg-gray-50 p-3 space-y-2 text-sm">
+          {hsaDraft.map((r, i) => (
+            <div key={i} className="flex flex-wrap items-end gap-2">
+              <label className="space-y-1 w-24"><span className="block text-xs text-gray-600">Year</span>
+                <input className={inputClass} inputMode="numeric" value={r.year} placeholder="2026" onChange={(e) => setHsaDraft((d) => d && d.map((x, j) => (j === i ? { ...x, year: e.target.value } : x)))} />
+              </label>
+              <label className="space-y-1 w-32"><span className="block text-xs text-gray-600">Amount ($)</span>
+                <input className={inputClass} inputMode="decimal" value={r.amount} placeholder="500" onChange={(e) => setHsaDraft((d) => d && d.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
+              </label>
+              <button type="button" className={dangerIconButtonClass} aria-label="Remove this year" onClick={() => setHsaDraft((d) => d && d.filter((_, j) => j !== i))}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              className={secondaryButtonClass}
+              onClick={() => setHsaDraft((d) => [...(d ?? []), { year: String(Math.max(new Date().getFullYear(), ...(d ?? []).map((x) => Number(x.year) || 0)) + ((d ?? []).length ? 1 : 0)), amount: '' }])}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> Another year
+            </button>
+            <button type="button" className={primaryButtonClass} onClick={saveHsa}>Save</button>
+            <button type="button" className={secondaryButtonClass} onClick={() => setHsaDraft(null)}>Cancel</button>
+          </div>
+          <p className="text-xs text-gray-500">Counted as payroll saving in January of that year, with the employer match as money from your employer. Add next year's amount once you know it.</p>
         </div>
       )}
 
