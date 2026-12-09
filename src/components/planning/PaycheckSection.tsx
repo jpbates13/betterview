@@ -51,6 +51,7 @@ export default function PaycheckSection() {
 
   return (
     <Section
+      id="pay"
       icon={Wallet}
       title="Where your pay goes"
       description="Each paycheck split into taxes, saving, benefits and what reaches your bank, from the payslips under Net worth → Savings."

@@ -24,6 +24,7 @@ export default function RecurringSection() {
 
   return (
     <Section
+      id="recurring"
       icon={Repeat}
       title="Recurring & subscriptions"
       description="Charges that repeat on a steady schedule from the same merchant."
