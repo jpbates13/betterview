@@ -11,6 +11,7 @@ import {
 import { getMatchRules, getPayslips, matchParts, paycheckBreakdown, payrollByMonth } from './payslips.js';
 import { round2 } from './sql.js';
 import { transactionStatus } from '../transactionsCsv.js';
+import { todayIso } from '../dates.js';
 
 /**
  * Net worth history as the Net worth tab shows it: your category choices laid over the
@@ -42,7 +43,7 @@ const sum = (list, get) => round2(list.reduce((s, x) => s + (Number(get(x)) || 0
  * The report for `start`..`end` (ISO dates, both included). Plain data: every figure is
  * a number or null, every date an ISO string.
  */
-export async function buildReport(db, { start, end, today = new Date().toISOString().slice(0, 10) }) {
+export async function buildReport(db, { start, end, today = todayIso() }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(end || '')) throw new Error('Choose a start and end date.');
   if (start > end) throw new Error('The start date is after the end date.');
   const months = monthsBetween(start, end);

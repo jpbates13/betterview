@@ -1,9 +1,16 @@
 import initSqlJs from 'sql.js';
 // Bundled from the installed package so the wasm always matches the sql.js version.
 import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
+import { createSqlEngine } from './sqlEngine.js';
 
-let SQL = null;
-let db = null;
+let engine = null;
+
+const ensureEngine = async () => {
+  if (!engine) {
+    engine = createSqlEngine(await initSqlJs({ locateFile: () => sqlWasmUrl }));
+  }
+  return engine;
+};
 
 const postSuccess = (id, data = {}, transfer = []) => {
   self.postMessage({ id, ok: true, data }, transfer);
@@ -11,20 +18,6 @@ const postSuccess = (id, data = {}, transfer = []) => {
 
 const postError = (id, error) => {
   self.postMessage({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
-};
-
-const ensureSql = async () => {
-  if (!SQL) {
-    SQL = await initSqlJs({ locateFile: () => sqlWasmUrl });
-  }
-};
-
-const setDatabase = (bytes) => {
-  if (db) {
-    db.close();
-  }
-
-  db = bytes ? new SQL.Database(bytes) : new SQL.Database();
 };
 
 self.onmessage = async (event) => {
@@ -35,16 +28,16 @@ self.onmessage = async (event) => {
       throw new Error('Invalid worker message payload.');
     }
 
-    await ensureSql();
+    const sql = await ensureEngine();
 
     if (action === 'init') {
-      setDatabase(payload?.buffer ? new Uint8Array(payload.buffer) : null);
+      sql.open(payload?.buffer ? new Uint8Array(payload.buffer) : null);
       postSuccess(id, { ready: true, loaded: Boolean(payload?.buffer) });
       return;
     }
 
     if (action === 'new') {
-      setDatabase(null);
+      sql.open(null);
       postSuccess(id, { ready: true });
       return;
     }
@@ -53,29 +46,18 @@ self.onmessage = async (event) => {
       if (!payload?.buffer) {
         throw new Error('Missing SQLite file buffer.');
       }
-
-      setDatabase(new Uint8Array(payload.buffer));
+      sql.open(new Uint8Array(payload.buffer));
       postSuccess(id, { loaded: true });
       return;
     }
 
-    if (!db) {
-      throw new Error('Database is not initialized.');
-    }
-
     if (action === 'exec') {
-      const sql = payload?.sql;
-      if (!sql || typeof sql !== 'string') {
-        throw new Error('Missing SQL statement.');
-      }
-      const params = payload?.params;
-      const results = params ? db.exec(sql, params) : db.exec(sql);
-      postSuccess(id, { results });
+      postSuccess(id, { results: sql.exec(payload?.sql, payload?.params) });
       return;
     }
 
     if (action === 'export') {
-      const bytes = db.export();
+      const bytes = await sql.export();
       postSuccess(id, { bytes }, [bytes.buffer]);
       return;
     }

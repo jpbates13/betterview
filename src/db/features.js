@@ -4,6 +4,7 @@ import {
   bootstrapSchema, getAnalyticsInclusionSql, getAnalyticsSettingsConfig, getAnalyticsSql, getCategoryNetSpending, syncLinkedReimbursementCategories,
 } from '../dbQueries.js';
 import { binds, changes, inTransaction, normalizeText, placeholders, queryRows, round2, toNumber } from './sql.js';
+import { todayIso } from '../dates.js';
 
 const monthBounds = (month) => {
   const [year, monthIndex] = month.split('-').map(Number);
@@ -269,7 +270,7 @@ export async function searchLinkCandidates(db, { side, query = '', nearDate, exc
     WHERE ${where.join(' AND ')}
     ORDER BY LOWER(COALESCE(category, '')) IN ${reimbursementExcludedCategoriesSql}, ABS(julianday(date) - julianday(?)), id DESC
     LIMIT ?;
-  `, binds(...params, nearDate ?? new Date().toISOString().slice(0, 10), limit));
+  `, binds(...params, nearDate ?? todayIso(), limit));
   return rows.map((row) => ({
     id: Number(row.id),
     date: row.date,
@@ -313,7 +314,7 @@ export async function getNetSpendingByCategory(db, startDate, endDate) {
 }
 
 // Each budget with this month's spending and where it should be by today.
-export async function getBudgetProgress(db, month, today = new Date().toISOString().slice(0, 10)) {
+export async function getBudgetProgress(db, month, today = todayIso()) {
   const budgets = await getBudgets(db);
   if (budgets.length === 0) return [];
   const { start, end, days } = monthBounds(month);
@@ -358,7 +359,7 @@ const median = (values) => {
  * amount (within 20%, so price changes stay in one series), e.g. subscriptions.
  * Flags price changes and series that seem to have stopped.
  */
-export async function detectRecurringCharges(db, { today = new Date().toISOString().slice(0, 10) } = {}) {
+export async function detectRecurringCharges(db, { today = todayIso() } = {}) {
   await bootstrapSchema(db);
   const rows = await queryRows(db, `
     SELECT id, date, amount, COALESCE(NULLIF(merchant, ''), description) AS merchant, category
@@ -503,7 +504,7 @@ export async function getYearSummary(db, year) {
 // Income, net spending and savings rate per month for the last `months` months
 // (ending with the month containing `today`), using the same rules as getYearSummary:
 // income is included "Income" rows; spending is net of reimbursements, as in the category breakdown.
-export async function getMonthlySavingsRate(db, { months = 12, today = new Date().toISOString().slice(0, 10) } = {}) {
+export async function getMonthlySavingsRate(db, { months = 12, today = todayIso() } = {}) {
   await bootstrapSchema(db);
   const [year, month] = today.split('-').map(Number);
   const keys = [];

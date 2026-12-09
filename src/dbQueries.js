@@ -1059,63 +1059,22 @@ export async function updateAnalyticsSettingsConfig(db, updates = {}) {
 
   await bootstrapSchema(db);
 
-  const nextExcludedCategoryKeywords = Array.isArray(updates.excluded_category_keywords)
-    ? updates.excluded_category_keywords
-    : DEFAULT_ANALYTICS_SETTINGS[SETTINGS_KEYS.excludedCategoryKeywords];
-
-  const nextExcludedDescriptionKeywords = Array.isArray(updates.excluded_description_keywords)
-    ? updates.excluded_description_keywords
-    : DEFAULT_ANALYTICS_SETTINGS[SETTINGS_KEYS.excludedDescriptionKeywords];
-
-  const nextReimbursementExcludedCategories = Array.isArray(updates.reimbursement_excluded_categories)
-    ? updates.reimbursement_excluded_categories
-    : DEFAULT_ANALYTICS_SETTINGS[SETTINGS_KEYS.reimbursementExcludedCategories];
-
-  await db.exec('BEGIN TRANSACTION;');
-  let transactionCommitted = false;
-
-  try {
-    const records = [
-      {
-        key: SETTINGS_KEYS.excludedCategoryKeywords,
-        value: serializeStringListSetting(
-          nextExcludedCategoryKeywords,
-          DEFAULT_ANALYTICS_SETTINGS[SETTINGS_KEYS.excludedCategoryKeywords],
-        ),
-      },
-      {
-        key: SETTINGS_KEYS.excludedDescriptionKeywords,
-        value: serializeStringListSetting(
-          nextExcludedDescriptionKeywords,
-          DEFAULT_ANALYTICS_SETTINGS[SETTINGS_KEYS.excludedDescriptionKeywords],
-        ),
-      },
-      {
-        key: SETTINGS_KEYS.reimbursementExcludedCategories,
-        value: serializeStringListSetting(
-          nextReimbursementExcludedCategories,
-          DEFAULT_ANALYTICS_SETTINGS[SETTINGS_KEYS.reimbursementExcludedCategories],
-        ),
-      },
-    ];
-
-    for (const record of records) {
+  // A list left out of `updates` goes back to its default.
+  const records = [
+    [SETTINGS_KEYS.excludedCategoryKeywords, updates.excluded_category_keywords],
+    [SETTINGS_KEYS.excludedDescriptionKeywords, updates.excluded_description_keywords],
+    [SETTINGS_KEYS.reimbursementExcludedCategories, updates.reimbursement_excluded_categories],
+  ].map(([key, values]) => [key, Array.isArray(values) ? values : DEFAULT_ANALYTICS_SETTINGS[key]]);
+  await inTransaction(db, async () => {
+    for (const [key, values] of records) {
       await db.exec(
         'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
-        binds(record.key, record.value),
+        binds(key, serializeStringListSetting(values, DEFAULT_ANALYTICS_SETTINGS[key])),
       );
     }
-
-    await db.exec('COMMIT;');
-    transactionCommitted = true;
-    settingsCache.delete(db);
-    await saveDbToBrowser(db);
-  } catch (error) {
-    if (!transactionCommitted) {
-      await db.exec('ROLLBACK;');
-    }
-    throw error;
-  }
+  });
+  settingsCache.delete(db);
+  await saveDbToBrowser(db);
 
   return getAnalyticsSettingsConfig(db);
 }
@@ -1357,10 +1316,10 @@ export async function undoSplitTransaction(db, transactionId) {
   }
 
   await inTransaction(db, async () => {
-    await db.exec(
-      'DELETE FROM transaction_tags WHERE transaction_id IN (SELECT id FROM transactions WHERE split_parent_id = ?);',
-      binds(parentId),
-    );
+    const halves = 'SELECT id FROM transactions WHERE split_parent_id = ?';
+    await db.exec(`DELETE FROM transaction_tags WHERE transaction_id IN (${halves});`, binds(parentId));
+    // A credit linked to one of the halves goes back to the whole payment.
+    await db.exec(`UPDATE transactions SET reimburses_id = ? WHERE reimburses_id IN (${halves});`, binds(parentId, parentId));
     await db.exec('DELETE FROM transactions WHERE split_parent_id = ?;', binds(parentId));
     await db.exec('UPDATE transactions SET is_hidden = 0 WHERE id = ?;', binds(parentId));
     if (await changes(db) === 0) {

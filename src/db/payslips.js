@@ -4,6 +4,7 @@
 import { saveDbToBrowser } from '../dbStorage.js';
 import { bootstrapSchema } from '../dbQueries.js';
 import { binds, queryRows, round2 } from './sql.js';
+import { todayIso } from '../dates.js';
 
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 const DATE = String.raw`(\d{1,2})-([A-Za-z]{3})-(\d{4})`;
@@ -303,7 +304,7 @@ export function payrollPerMonth(payslips, rules) {
  * Each year's totals from the latest payslip saved for it (its year-to-date column), with
  * the match. `complete` when that payslip is from late December.
  */
-export function payrollByYear(payslips, rules, today = new Date().toISOString().slice(0, 10)) {
+export function payrollByYear(payslips, rules, today = todayIso()) {
   const byYear = new Map();
   for (const p of payslips) byYear.set(p.payDate.slice(0, 4), [...(byYear.get(p.payDate.slice(0, 4)) ?? []), p]);
   return [...byYear.entries()].map(([year, slips]) => {

@@ -9,6 +9,7 @@ import { useAutoSyncStatus } from '../useAutoSync';
 import { useDriveSync } from '../useDriveSync';
 import { useDatabase } from '../useDatabase';
 import { downloadBytes } from '../download.js';
+import { todayIso } from '../dates.js';
 
 const navItems = [
   { name: 'Transactions', short: 'Transactions', path: '/', icon: Home },
@@ -73,7 +74,7 @@ function Banners() {
   const minutesLeft = tokenExpiresAt ? Math.ceil((tokenExpiresAt - now) / 60_000) : Infinity;
 
   const downloadLocalCopy = async () => {
-    downloadBytes(await exportDatabase(), `betterview-this-device-${new Date().toISOString().slice(0, 10)}.db`);
+    downloadBytes(await exportDatabase(), `betterview-this-device-${todayIso()}.db`);
   };
 
   return (

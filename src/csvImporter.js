@@ -467,7 +467,10 @@ export async function undoImportBatch(db, batchId) {
   const removed = await inTransaction(db, async () => {
     const ids = `SELECT id FROM transactions WHERE import_batch_id = ?`;
     await db.exec(`DELETE FROM transaction_tags WHERE transaction_id IN (${ids}) OR transaction_id IN (SELECT id FROM transactions WHERE split_parent_id IN (${ids}));`, binds(batchId, batchId));
-    await db.exec(`UPDATE transactions SET reimburses_id = NULL WHERE reimburses_id IN (${ids});`, binds(batchId));
+    await db.exec(
+      `UPDATE transactions SET reimburses_id = NULL WHERE reimburses_id IN (${ids}) OR reimburses_id IN (SELECT id FROM transactions WHERE split_parent_id IN (${ids}));`,
+      binds(batchId, batchId),
+    );
     await db.exec(`DELETE FROM transactions WHERE split_parent_id IN (${ids});`, binds(batchId));
     const childCount = await changes(db);
     await db.exec('DELETE FROM transactions WHERE import_batch_id = ?;', binds(batchId));

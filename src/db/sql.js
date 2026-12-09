@@ -68,15 +68,24 @@ export const normalizeText = (value) => String(value ?? '').trim();
 
 export const normalizeLower = (value) => normalizeText(value).toLowerCase();
 
-// Wraps `fn` in BEGIN/COMMIT, rolling back if it throws.
-export const inTransaction = async (db, fn) => {
-  await db.exec('BEGIN TRANSACTION;');
-  try {
-    const result = await fn();
-    await db.exec('COMMIT;');
-    return result;
-  } catch (error) {
-    await db.exec('ROLLBACK;');
-    throw error;
-  }
+// Transactions on one database run one after another: a second BEGIN while one is open
+// would fail ("cannot start a transaction within a transaction").
+const transactionQueues = new WeakMap();
+
+// Wraps `fn` in BEGIN/COMMIT, rolling back if it throws. Don't nest these.
+export const inTransaction = (db, fn) => {
+  const run = async () => {
+    await db.exec('BEGIN TRANSACTION;');
+    try {
+      const result = await fn();
+      await db.exec('COMMIT;');
+      return result;
+    } catch (error) {
+      await db.exec('ROLLBACK;');
+      throw error;
+    }
+  };
+  const result = (transactionQueues.get(db) ?? Promise.resolve()).then(run);
+  transactionQueues.set(db, result.catch(() => {}));
+  return result;
 };

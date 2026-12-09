@@ -2,6 +2,7 @@
 // historical net worth figures. Pure functions: no database access.
 import { parseAmount, parseDateToIso } from '../csvImporter.js';
 import { round2 } from './sql.js';
+import { todayIso } from '../dates.js';
 
 const MONEY = String.raw`[-−]?\s?\$\s?[\d,]+(?:\.\d{1,2})?`;
 const moneyValue = (text) => parseAmount(String(text).replace(/\s/g, ''));
@@ -85,7 +86,7 @@ export function parseFidelityNetWorth(text, { today } = {}) {
     mismatches.push(message);
   }
 
-  const date = asOf || today || new Date().toISOString().slice(0, 10);
+  const date = asOf || today || todayIso();
   // Balances Fidelity hasn't refreshed in a month. Manual entries are dated when typed in.
   const stale = accounts
     .filter((a) => !/^Manual Entry$/i.test(a.institution) && daysOld(a.updated, date) > 30)
