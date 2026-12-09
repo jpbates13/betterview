@@ -380,6 +380,8 @@ describe('savings rate periods and cumulative rate', () => {
     expect(f.withCumulativeSavingsRate([{ income: 0, spent: 50 }])[0].cumulativeRate).toBeNull();
     // Gross: taxes and deductions count as earned but not saved.
     expect(f.grossSavingsRate(1000, 600, 200, 300)).toBeCloseTo(600 / 1500);
+    // Bank saving only, still over gross pay: payroll saving counts as earned, not saved.
+    expect(f.grossSavingsRate(1000, 600, 0, 300 + 200)).toBeCloseTo(400 / 1500);
     const gross = f.withCumulativeSavingsRate([
       { income: 1000, spent: 600, payroll: 200, withheld: 300 },
       { income: 1000, spent: 1000, payroll: 200, withheld: 300 },
