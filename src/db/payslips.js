@@ -18,10 +18,12 @@ const PERIODS = { weekly: 52, biweekly: 26, 'bi-weekly': 26, semimonthly: 24, 's
 
 const RETIREMENT = /\b(401\s?\(?k\)?|403\s?\(?b\)?|457|retire(?:ment)?|pension)\b/i;
 const HSA = /\bHSA\b|health savings/i;
-// Earnings that are base pay, which is what the employer match is figured on. Bonuses,
-// awards, recognition, reimbursements (tuition) and imputed income aren't.
-const BASE_PAY = /\b(regular|salary|base|wages?|hourly|holiday|vacation|pto|paid time off|sick|bereavement|jury)\b/i;
-const NOT_BASE_PAY = /\b(bonus|award|stip|lstip|incentive|recognition|reimb\w*|tuition|commission|group life|imputed|adj\w*|severance|retro)\b/i;
+// Earnings the employer match isn't paid on: reimbursements (tuition, expenses), recognition
+// gifts, and imputed income like group life. Salary, bonuses and awards are matched.
+// Bonus pay and the 401(k) deferral taken from it ("STB Def 401k", "Bonus Def 401k"): the
+// deferral rate on a bonus can differ from the one on salary, so each is matched on its own.
+const BONUS = /\b(stb|bonus|lstip|stip|incentive|award)\b/i;
+const NOT_MATCHED = /\b(reimb\w*|tuition|expense|relocation|recognition|gift|group life|imputed|severance)\b/i;
 const SECTION = /^(Summary|Earnings|Pretax Deductions|Pre-tax Deductions|Employee Tax Deductions|Taxes|After Tax Deductions|Post-tax Deductions|Employer Contributions|Tax Withholding Information|Net Pay Distribution)\b/i;
 
 /** "Label 1,234.56 7,890.12": the label and its amounts (current, then year to date). */
@@ -78,7 +80,9 @@ export function parsePayslip(text) {
   };
   const retirement = { current: 0, ytd: 0 };
   const hsa = { current: 0, ytd: 0 };
-  let basePay = null;
+  let matchablePay = null;
+  let bonus = null;
+  const addTo = (target, current, ytd) => ({ current: round2((target?.current ?? 0) + current), ytd: round2((target?.ytd ?? 0) + ytd) });
   const items = [];
   for (const line of lines) {
     const header = line.match(SECTION);
@@ -90,8 +94,9 @@ export function parsePayslip(text) {
     if (!row || !row.label) continue;
     const [current, ytd] = row.numbers.length >= 2 ? row.numbers.slice(-2) : [0, row.numbers[0]];
     if (/^Gross (Earnings|Pay)$/i.test(row.label) && gross === null) gross = { current, ytd };
-    if (section === 'earnings' && BASE_PAY.test(row.label) && !NOT_BASE_PAY.test(row.label)) {
-      basePay = { current: round2((basePay?.current ?? 0) + current), ytd: round2((basePay?.ytd ?? 0) + ytd) };
+    if (section === 'earnings' && !NOT_MATCHED.test(row.label)) {
+      matchablePay = addTo(matchablePay, current, ytd);
+      if (BONUS.test(row.label)) bonus = { pay: addTo(bonus?.pay, current, ytd), retirement: bonus?.retirement ?? { current: 0, ytd: 0 } };
     }
     if (section === 'summary') {
       const key = /^After Tax Deductions/i.test(row.label) ? 'afterTax' : SUMMARY[row.label.toLowerCase()];
@@ -105,6 +110,9 @@ export function parsePayslip(text) {
     target.current = round2(target.current + current);
     target.ytd = round2(target.ytd + ytd);
     items.push({ label: row.label, kind, current, ytd, employer: /employer/.test(section) });
+    if (kind === 'retirement' && !/employer/.test(section) && BONUS.test(row.label)) {
+      bonus = { pay: bonus?.pay ?? { current: 0, ytd: 0 }, retirement: addTo(bonus?.retirement, current, ytd) };
+    }
   }
   if (!payDate || !gross) return null;
   // Net pay should be gross less imputed income, deductions and taxes, plus any
@@ -115,8 +123,11 @@ export function parsePayslip(text) {
       + (summary.nonpayroll ?? 0) - summary.net) < 0.02;
   return {
     payDate, periodStart, periodEnd, periods: periods ?? 26, salary, gross, retirement, hsa,
-    // Base pay (regular salary and the like) when the payslip lists earnings; null otherwise.
-    basePay,
+    // Pay the match is figured on (earnings less reimbursements and imputed income) when the
+    // payslip lists earnings; null otherwise.
+    matchablePay,
+    // Bonus pay and the deferral from it, matched apart from salary; null without a bonus line.
+    bonus,
     net: summary.net ?? null,
     // For where the pay went: taxes, and imputed income (in gross but never paid).
     taxes: summary.taxes ?? null,
@@ -199,16 +210,16 @@ export async function getPayslips(db) {
     : [];
 }
 
-const stored = ({ id, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net = null, taxes = null, imputed = 0, basePay = null }) => ({
-  id: id ?? payDate, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net, taxes, imputed, basePay,
+const stored = ({ id, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net = null, taxes = null, imputed = 0, matchablePay = null, bonus = null }) => ({
+  id: id ?? payDate, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net, taxes, imputed, matchablePay, bonus,
 });
 
 /**
- * The pay the employer match is figured on: base pay (regular salary), so bonuses, awards
- * and reimbursements like tuition don't count. Payslips saved before base pay was kept
- * fall back to gross pay.
+ * The pay the employer match is figured on: salary, bonuses and awards, but not
+ * reimbursements like tuition or imputed income. Payslips saved before it was kept fall
+ * back to gross pay.
  */
-export const matchPay = (p, which = 'current') => (p.basePay ? p.basePay[which] : p.gross[which]);
+export const matchPay = (p, which = 'current') => (p.matchablePay ? p.matchablePay[which] : p.gross[which]);
 
 /** Saves parsed payslips, each replacing one with the same id (its pay date, or date#n). */
 export async function savePayslips(db, payslips) {
@@ -301,6 +312,25 @@ export function matchParts(rules, date, pay, contributed) {
   };
 }
 
+/**
+ * The match on one payslip (or its year to date): salary at your salary deferral rate and any
+ * bonus at your bonus deferral rate, each capped by the rule, added together.
+ */
+export function slipMatchParts(rules, p, which = 'current') {
+  const pay = matchPay(p, which);
+  const contributed = p.retirement[which];
+  const bonusPay = p.matchablePay && p.bonus ? p.bonus.pay[which] : 0;
+  const bonusContributed = p.matchablePay && p.bonus ? p.bonus.retirement[which] : 0;
+  const regular = matchParts(rules, p.payDate, pay - bonusPay, contributed - bonusContributed);
+  if (!bonusPay && !bonusContributed) return regular;
+  const extra = matchParts(rules, p.payDate, bonusPay, bonusContributed);
+  return {
+    matched: round2(regular.matched + extra.matched),
+    guaranteed: round2(regular.guaranteed + extra.guaranteed),
+    guaranteedMonth: regular.guaranteedMonth,
+  };
+}
+
 /** The employer's match on an amount of pay and what you put in from it. */
 export function matchOn(rules, date, pay, contributed) {
   const { matched, guaranteed } = matchParts(rules, date, pay, contributed);
@@ -316,7 +346,8 @@ export function payrollPerMonth(payslips, rules, employerHsa = {}) {
   const latest = [...payslips].reverse().find((p) => p.retirement.current > 0 || p.hsa.current > 0) ?? payslips[payslips.length - 1];
   if (!latest) return null;
   const perMonth = (latest.periods ?? 26) / 12;
-  const match = matchOn(rules, latest.payDate, matchPay(latest), latest.retirement.current);
+  const latestMatch = slipMatchParts(rules, latest);
+  const match = round2(latestMatch.matched + latestMatch.guaranteed);
   // The employer's January HSA lump for the latest payslip's year, spread over the year.
   const employerHsaMonthly = round2((employerHsa[latest.payDate.slice(0, 4)] ?? 0) / 12);
   return {
@@ -344,8 +375,8 @@ export function payrollByYear(payslips, rules, today = todayIso(), employerHsa =
     const paid = round2(slips.reduce((sum, s) => sum + s.gross.current, 0));
     const everyPaycheck = Math.abs(paid - p.gross.ytd) <= Math.max(1, p.gross.ytd * 0.005);
     const parts = everyPaycheck
-      ? slips.map((s) => matchParts(rules, s.payDate, matchPay(s), s.retirement.current))
-      : [matchParts(rules, p.payDate, matchPay(p, 'ytd'), p.retirement.ytd)];
+      ? slips.map((s) => slipMatchParts(rules, s))
+      : [slipMatchParts(rules, p, 'ytd')];
     const match = round2(parts.reduce((sum, m) => sum + m.matched + m.guaranteed, 0));
     const pendingMonth = parts[parts.length - 1].guaranteedMonth;
     return {
@@ -377,7 +408,7 @@ export function payrollByMonth(payslips, rules, employerHsa = {}) {
   };
   for (const [month, amount] of Object.entries(employerHsaByMonth(employerHsa))) add(month, amount);
   for (const p of payslips) {
-    const parts = matchParts(rules, p.payDate, matchPay(p), p.retirement.current);
+    const parts = slipMatchParts(rules, p);
     add(p.payDate.slice(0, 7), p.retirement.current + p.hsa.current + parts.matched);
     if (parts.guaranteed) add(parts.guaranteedMonth, parts.guaranteed);
   }
@@ -395,7 +426,7 @@ export function matchByMonth(payslips, rules, employerHsa = {}) {
   };
   for (const [month, amount] of Object.entries(employerHsaByMonth(employerHsa))) add(month, amount);
   for (const p of payslips) {
-    const parts = matchParts(rules, p.payDate, matchPay(p), p.retirement.current);
+    const parts = slipMatchParts(rules, p);
     add(p.payDate.slice(0, 7), parts.matched);
     add(parts.guaranteedMonth, parts.guaranteed);
   }
@@ -451,7 +482,7 @@ export function paycheckBreakdown(payslips, rules, { by = 'month' } = {}) {
     row.other += pay - p.taxes - p.retirement.current - p.hsa.current - p.net;
     // The match each paycheck earns; a guaranteed share paid the next January is counted
     // here too, and also kept in `matchLater` so it can be told apart.
-    const parts = matchParts(rules, p.payDate, matchPay(p), p.retirement.current);
+    const parts = slipMatchParts(rules, p);
     row.match += parts.matched + parts.guaranteed;
     if (parts.guaranteedMonth !== p.payDate.slice(0, 7)) row.matchLater += parts.guaranteed;
     rows.set(key, row);

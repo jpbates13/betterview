@@ -16,8 +16,10 @@ export interface Payslip {
   /** Employee taxes this paycheck; null on payslips saved before it was kept. */
   taxes?: number | null;
   imputed?: number;
-  /** Base pay (regular salary) the match is figured on; null/absent on payslips without earnings lines or saved before it was kept. */
-  basePay?: Amounts | null;
+  /** Pay the match is figured on (earnings less reimbursements and imputed income); null/absent without earnings lines or on older saves. */
+  matchablePay?: Amounts | null;
+  /** Bonus pay and the 401(k) deferral from it, matched apart from salary. */
+  bonus?: { pay: Amounts; retirement: Amounts } | null;
 }
 export interface ParsedPayslip extends Payslip {
   /** Whether the summary adds up to the net payment; null without a summary. */
@@ -39,6 +41,7 @@ export function setEmployerHsa(db: DbApi, byYear: Record<string, number | string
 export function employerHsaByMonth(employerHsa?: Record<string, number>): Record<string, number>;
 export function setMatchRules(db: DbApi, rules: Array<{ from: string; rate: number | string; upTo: number | string; guaranteed: number | string; paid?: string }>): Promise<void>;
 export function matchPay(p: Payslip, which?: 'current' | 'ytd'): number;
+export function slipMatchParts(rules: MatchRule[], p: Payslip, which?: 'current' | 'ytd'): { matched: number; guaranteed: number; guaranteedMonth: string };
 export function matchParts(rules: MatchRule[], date: string, pay: number, contributed: number): { matched: number; guaranteed: number; guaranteedMonth: string };
 export function matchOn(rules: MatchRule[], date: string, pay: number, contributed: number): number;
 export function payrollPerMonth(payslips: Payslip[], rules: MatchRule[], employerHsa?: Record<string, number>): { asOf: string; retirement: number; hsa: number; match: number; employerHsa: number; total: number } | null;

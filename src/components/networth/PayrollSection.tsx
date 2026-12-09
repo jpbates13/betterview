@@ -241,9 +241,9 @@ export default function PayrollSection() {
         <h3 className="text-sm font-semibold text-gray-700">Employer match</h3>
         {!ruleDraft && <button type="button" className={secondaryButtonClass} onClick={editRules}>{rules.length ? 'Edit' : 'Add the match'}</button>}
       </div>
-      {rules.length > 0 && payslips.some((p) => !p.basePay) && (
+      {rules.length > 0 && payslips.some((p) => !p.matchablePay) && (
         <p className="text-xs text-amber-700 mb-1">
-          {payslips.filter((p) => !p.basePay).length} saved payslips don't have base pay yet, so their match is figured on gross pay (bonuses and reimbursements included). Load payslips.txt again to fix that.
+          {payslips.filter((p) => !p.matchablePay).length} saved payslips don't have their earnings lines yet, so their match is figured on gross pay (reimbursements like tuition included). Load payslips.txt again to fix that.
         </p>
       )}
       {!ruleDraft && (rules.length === 0
@@ -292,7 +292,7 @@ export default function PayrollSection() {
             <button type="button" className={primaryButtonClass} onClick={saveRules}>Save</button>
             <button type="button" className={secondaryButtonClass} onClick={() => setRuleDraft(null)}>Cancel</button>
           </div>
-          <p className="text-xs text-gray-500">The match is worked out on base pay (the regular salary line of each payslip), so bonuses, awards and reimbursements like tuition don't count toward it. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
+          <p className="text-xs text-gray-500">The match is worked out on salary, bonuses and awards from each payslip's earnings, not on reimbursements like tuition, recognition gifts or imputed income. A bonus is matched at what you defer from it (a bonus deferral line like STB or Bonus Def 401k), separately from your salary rate. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
         </div>
       )}
 
