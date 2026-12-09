@@ -64,7 +64,8 @@ export function savingsPeriodMonths(
   period: SavingsPeriod,
   options?: { today?: string; firstMonth?: string | null; from?: string | null; to?: string | null },
 ): { from: string; to: string };
-export function withCumulativeSavingsRate<T extends { income: number; spent: number; payroll?: number }>(
+export function grossSavingsRate(income: number, spent: number, payroll?: number, withheld?: number): number | null;
+export function withCumulativeSavingsRate<T extends { income: number; spent: number; payroll?: number; withheld?: number }>(
   series: T[],
 ): (T & { cumulativeSaved: number; cumulativeRate: number | null })[];
 export function getCategoryNames(db: DbApi): Promise<string[]>;

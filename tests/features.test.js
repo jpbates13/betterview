@@ -378,6 +378,13 @@ describe('savings rate periods and cumulative rate', () => {
     expect(rows[2].cumulativeRate).toBeCloseTo((2100 - 2000) / 2100);
     expect(rows[2].cumulativeSaved).toBe(100);
     expect(f.withCumulativeSavingsRate([{ income: 0, spent: 50 }])[0].cumulativeRate).toBeNull();
+    // Gross: taxes and deductions count as earned but not saved.
+    expect(f.grossSavingsRate(1000, 600, 200, 300)).toBeCloseTo(600 / 1500);
+    const gross = f.withCumulativeSavingsRate([
+      { income: 1000, spent: 600, payroll: 200, withheld: 300 },
+      { income: 1000, spent: 1000, payroll: 200, withheld: 300 },
+    ]);
+    expect(gross[1].cumulativeRate).toBeCloseTo(800 / 3000);
   });
 
   it('loads a from/to month range', async () => {

@@ -538,19 +538,33 @@ export function savingsPeriodMonths(period, { today = todayIso(), firstMonth = n
 }
 
 /**
+ * Savings rate on gross pay: what was saved (payroll saving included) over everything earned
+ * before taxes and deductions. `withheld` is what payslips took out that isn't saving (taxes,
+ * benefits); it counts as earned but not saved.
+ */
+export const grossSavingsRate = (income, spent, payroll = 0, withheld = 0) => savingsRate(income + withheld, spent + withheld, payroll);
+
+/**
  * Adds the running savings rate to a month series: everything saved so far in the series over
- * everything that came in so far (payroll saving included when a month carries it). It settles
- * where single months swing, and its last value is the rate for the whole period.
+ * everything that came in so far (payroll saving included when a month carries it, and gross
+ * when it carries `withheld`). It settles where single months swing, and its last value is the
+ * rate for the whole period.
  */
 export function withCumulativeSavingsRate(series) {
   let income = 0;
   let spent = 0;
   let payroll = 0;
+  let withheld = 0;
   return series.map((p) => {
     income += p.income;
     spent += p.spent;
     payroll += p.payroll ?? 0;
-    return { ...p, cumulativeSaved: round2(income + payroll - spent), cumulativeRate: income > 0 ? savingsRate(income, spent, payroll) : null };
+    withheld += p.withheld ?? 0;
+    return {
+      ...p,
+      cumulativeSaved: round2(income + payroll - spent),
+      cumulativeRate: income > 0 ? grossSavingsRate(income, spent, payroll, withheld) : null,
+    };
   });
 }
 

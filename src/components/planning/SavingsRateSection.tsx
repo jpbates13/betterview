@@ -4,28 +4,33 @@ import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  getMonthlySavingsRate, getYearSummary, savingsPeriodMonths, savingsRate, SAVINGS_PERIODS, withCumulativeSavingsRate,
+  getMonthlySavingsRate, getYearSummary, grossSavingsRate, savingsPeriodMonths, SAVINGS_PERIODS, withCumulativeSavingsRate,
 } from '../../db/features.js';
 import type { SavingsPeriod } from '../../db/features.js';
-import { getFirstTransactionDate, getMatchRules, getPayslips, payrollByMonth } from '../../db/payslips.js';
+import { getFirstTransactionDate, getMatchRules, getPayslips, payrollByMonth, withheldByMonth } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Loading, Section } from './ui';
 import { money, moneyWhole, monthLabel, percent, todayIso, useDbData } from './shared';
 import type { DbApi, MonthlySavings } from '../../types';
 
-type Data = { series: MonthlySavings[]; yearIncome: number; yearSpent: number; payroll: Record<string, number> };
+type Data = {
+  series: MonthlySavings[]; yearIncome: number; yearSpent: number;
+  payroll: Record<string, number>; withheld: Record<string, number>; withheldMissing: number;
+};
 
 const INCOME_COLOR = '#10B981';
 const SPENT_COLOR = '#64748B';
 const RATE_COLOR = '#93C5FD';
 const CUMULATIVE_COLOR = '#1D4ED8';
 const PAYROLL_COLOR = '#8b5cf6';
+const WITHHELD_COLOR = '#CBD5E1';
 
 const PERIOD_LABELS: Record<SavingsPeriod, string> = {
   '6m': '6M', ytd: 'YTD', '1y': '1Y', '2y': '2Y', '3y': '3Y', '5y': '5Y', all: 'All', custom: 'Custom',
 };
 const PERIOD_KEY = 'betterview.savingsRatePeriod';
 
-type StoredPeriod = { period: SavingsPeriod; from: string; to: string };
+type Basis = 'takehome' | 'gross';
+type StoredPeriod = { period: SavingsPeriod; from: string; to: string; basis?: Basis };
 
 const readStoredPeriod = (today: string): StoredPeriod => {
   const now = today.slice(0, 7);
@@ -33,7 +38,7 @@ const readStoredPeriod = (today: string): StoredPeriod => {
   try {
     const saved = JSON.parse(localStorage.getItem(PERIOD_KEY) || 'null');
     if (saved && SAVINGS_PERIODS.includes(saved.period)) {
-      return { period: saved.period, from: saved.from || fallback.from, to: saved.to || now };
+      return { period: saved.period, from: saved.from || fallback.from, to: saved.to || now, basis: saved.basis === 'gross' ? 'gross' : 'takehome' };
     }
   } catch {
     // Ignore a bad or missing saved choice.
@@ -71,31 +76,44 @@ export default function SavingsRateSection() {
       getPayslips(db),
       getMatchRules(db),
     ]);
-    return { series, yearIncome: year.income, yearSpent: year.netSpent, payroll: payrollByMonth(payslips, rules) };
+    const withheld = withheldByMonth(payslips);
+    return {
+      series, yearIncome: year.income, yearSpent: year.netSpent,
+      payroll: payrollByMonth(payslips, rules), withheld: withheld.months, withheldMissing: withheld.missing,
+    };
   }, [period, choice.from, choice.to, today]);
-  const { data, isLoading, error } = useDbData(load, { series: [], yearIncome: 0, yearSpent: 0, payroll: {} } as Data);
+  const { data, isLoading, error } = useDbData(load, { series: [], yearIncome: 0, yearSpent: 0, payroll: {}, withheld: {}, withheldMissing: 0 } as Data);
 
   // Payroll saving (retirement, HSA and match from payslips) never reaches the bank, so
   // it's added to both what came in and what was saved.
   const hasPayroll = Object.keys(data.payroll).length > 0;
-  const counting = hasPayroll && withPayroll;
+  // Gross needs payslips with taxes on them, and always counts payroll saving (it's part of gross pay).
+  const hasGross = hasPayroll && Object.keys(data.withheld).length > 0;
+  const gross = hasGross && choice.basis === 'gross';
+  const counting = hasPayroll && (withPayroll || gross);
   const payrollIn = (month: string) => (counting ? data.payroll[month] ?? 0 : 0);
-  const rate = savingsRate;
+  const withheldIn = (month: string) => (gross ? data.withheld[month] ?? 0 : 0);
+  const rate = grossSavingsRate;
   const series = withCumulativeSavingsRate(data.series.map((p) => {
     const payroll = payrollIn(p.month);
-    return { ...p, payroll, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll) : null };
+    const withheld = withheldIn(p.month);
+    return { ...p, payroll, withheld, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll, withheld) : null };
   }));
   const year = today.slice(0, 4);
   const yearPayroll = counting ? Object.entries(data.payroll).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0) : 0;
-  const yearRate = data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll) : null;
+  const yearWithheld = gross ? Object.entries(data.withheld).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0) : 0;
+  const yearRate = data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll, yearWithheld) : null;
 
   const current = series[series.length - 1];
   const first = series[0];
   const months = series.length;
   const endsThisMonth = !current || current.month === today.slice(0, 7);
   const rangeTitle = first && current ? periodTitle(period, first.month, current.month, months) : '';
-  const totals = series.reduce((acc, p) => ({ income: acc.income + p.income, spent: acc.spent + p.spent, payroll: acc.payroll + p.payroll }), { income: 0, spent: 0, payroll: 0 });
-  const rangeRate = totals.income > 0 ? rate(totals.income, totals.spent, totals.payroll) : null;
+  const totals = series.reduce(
+    (acc, p) => ({ income: acc.income + p.income, spent: acc.spent + p.spent, payroll: acc.payroll + p.payroll, withheld: acc.withheld + p.withheld }),
+    { income: 0, spent: 0, payroll: 0, withheld: 0 },
+  );
+  const rangeRate = totals.income > 0 ? rate(totals.income, totals.spent, totals.payroll, totals.withheld) : null;
   const hasData = series.some((p) => p.income > 0 || p.spent > 0);
   const chartData = series.map((p) => ({
     ...p,
@@ -106,19 +124,36 @@ export default function SavingsRateSection() {
   const pickPeriod = (next: SavingsPeriod) => setChoice((prev) => {
     if (next !== 'custom' || prev.period === 'custom' || !first || !current) return { ...prev, period: next };
     // Custom starts from whatever is on screen, so it's a tweak rather than a blank form.
-    return { period: next, from: first.month, to: current.month };
+    return { ...prev, period: next, from: first.month, to: current.month };
   });
 
   return (
     <Section
       icon={PiggyBank}
       title="Savings rate"
-      description={counting
+      description={gross
+        ? 'Share of gross pay (before taxes and deductions, plus the match) that was saved: in the bank after spending, or through payroll.'
+        : counting
         ? 'Share of take-home pay plus payroll saving (retirement, HSA and match from your payslips) left after spending.'
         : 'Share of income left after spending. Uses the same income and spending rules as Analytics.'}
       action={(
         <div className="flex flex-wrap items-center justify-end gap-2">
-        {hasPayroll && (
+        {hasGross && (
+          <div className="inline-flex bg-gray-100 p-1 rounded-lg" role="group" aria-label="Rate on">
+            {(['takehome', 'gross'] as const).map((b) => (
+              <button
+                key={b}
+                type="button"
+                onClick={() => setChoice((prev) => ({ ...prev, basis: b }))}
+                aria-pressed={(choice.basis ?? 'takehome') === b}
+                className={`px-2 py-1.5 text-sm font-medium rounded-md whitespace-nowrap ${(choice.basis ?? 'takehome') === b ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+              >
+                {b === 'gross' ? 'Gross' : 'Take-home'}
+              </button>
+            ))}
+          </div>
+        )}
+        {hasPayroll && !gross && (
           <label className="inline-flex items-center gap-1.5 text-xs text-gray-600">
             <input type="checkbox" checked={withPayroll} onChange={(e) => setWithPayroll(e.target.checked)} />
             Count payroll saving
@@ -203,7 +238,8 @@ export default function SavingsRateSection() {
                 <Tooltip formatter={(value, name) => [money(Number(value)), name]} cursor={{ fill: '#F3F4F6' }} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="income" name={counting ? 'Take-home income' : 'Income'} stackId="in" fill={INCOME_COLOR} radius={counting ? undefined : [4, 4, 0, 0]} maxBarSize={24} />
-                {counting && <Bar dataKey="payroll" name="Payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
+                {counting && <Bar dataKey="payroll" name="Payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={gross ? undefined : [4, 4, 0, 0]} maxBarSize={24} />}
+                {gross && <Bar dataKey="withheld" name="Taxes and deductions" stackId="in" fill={WITHHELD_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
                 <Bar dataKey="spent" name="Spending" fill={SPENT_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>
@@ -226,6 +262,8 @@ export default function SavingsRateSection() {
           </div>
           <p className="text-xs text-gray-500 mt-2">
             Cumulative is everything saved since {first ? monthLabel(first.month, 'long') : 'the start'} over everything that came in, so it settles where single months swing. Its last point is the period figure above. Months with no income have no monthly rate.
+            {gross && ' Gross adds back what payslips took out for taxes and deductions; income that never shows on a payslip counts as it reached the bank.'}
+            {gross && data.withheldMissing > 0 && ` ${data.withheldMissing} payslip${data.withheldMissing === 1 ? ' was' : 's were'} saved before taxes were kept, so ${data.withheldMissing === 1 ? 'its' : 'their'} taxes are missing here; re-import payslips.txt to fill them in.`}
           </p>
         </>
       )}
