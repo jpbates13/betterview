@@ -22,6 +22,7 @@ const SPENT_COLOR = '#64748B';
 const RATE_COLOR = '#93C5FD';
 const CUMULATIVE_COLOR = '#1D4ED8';
 const PAYROLL_COLOR = '#8b5cf6';
+const MATCH_COLOR = '#C4B5FD';
 const GROSS_COLOR = '#C4B5FD';
 const GROSS_CUMULATIVE_COLOR = '#6D28D9';
 
@@ -103,7 +104,12 @@ export default function SavingsRateSection() {
   const withheldIn = (m: string) => (data.withheld[m] ?? 0) + (counting ? 0 : ownIn(m));
   const series = withCumulativeSavingsRate(data.series.map((p) => {
     const payroll = payrollIn(p.month);
-    return { ...p, payroll, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll) : null };
+    // Split for the bars: what you put in from your pay, and the employer's match on top.
+    const matchPart = matchCounts ? matchIn(p.month) : 0;
+    return {
+      ...p, payroll, ownPayroll: payroll - matchPart, matchPart,
+      saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll) : null,
+    };
   }));
   const grossSeries = hasGross
     ? withCumulativeSavingsRate(data.series.map((p) => {
@@ -128,6 +134,7 @@ export default function SavingsRateSection() {
     (acc, p) => ({ income: acc.income + p.income, spent: acc.spent + p.spent, payroll: acc.payroll + p.payroll }),
     { income: 0, spent: 0, payroll: 0 },
   );
+  const totalMatch = series.reduce((sum, p) => sum + p.matchPart, 0);
   const rangeRate = totals.income > 0 ? rate(totals.income, totals.spent, totals.payroll) : null;
   const grossCurrent = grossSeries[grossSeries.length - 1];
   const grossNote = (value: number | null | undefined) => (hasGross ? `${percent(value ?? null)} of gross` : '');
@@ -235,7 +242,7 @@ export default function SavingsRateSection() {
               label={rangeTitle}
               value={percent(rangeRate)}
               tone={rateTone(rangeRate)}
-              hint={withGross(`${moneyWhole(totals.income - totals.spent + totals.payroll)} saved${counting ? `, ${moneyWhole(totals.payroll)} of it through payroll` : ''}`, grossCurrent?.cumulativeRate)}
+              hint={withGross(`${moneyWhole(totals.income - totals.spent + totals.payroll)} saved${counting ? `, ${moneyWhole(totals.payroll)} of it through payroll${matchCounts && totalMatch > 0 ? `, ${moneyWhole(totalMatch)} of that the match` : ''}` : ''}`, grossCurrent?.cumulativeRate)}
             />
           </div>
 
@@ -249,7 +256,8 @@ export default function SavingsRateSection() {
                 <Tooltip formatter={(value, name) => [money(Number(value)), name]} cursor={{ fill: '#F3F4F6' }} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="income" name={counting ? 'Take-home income' : 'Income'} stackId="in" fill={INCOME_COLOR} radius={counting ? undefined : [4, 4, 0, 0]} maxBarSize={24} />
-                {counting && <Bar dataKey="payroll" name="Payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
+                {counting && <Bar dataKey="ownPayroll" name="Your payroll saving" stackId="in" fill={PAYROLL_COLOR} radius={matchCounts ? undefined : [4, 4, 0, 0]} maxBarSize={24} />}
+                {matchCounts && <Bar dataKey="matchPart" name="Employer match" stackId="in" fill={MATCH_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />}
                 <Bar dataKey="spent" name="Spending" fill={SPENT_COLOR} radius={[4, 4, 0, 0]} maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>
