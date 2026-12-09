@@ -208,12 +208,8 @@ describe('pay the match is figured on', () => {
     expect(p.matchablePay).toEqual({ current: 3000, ytd: 27000 });
     expect(matchPay(p)).toBe(3000);
     const rules = [{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 0 }];
-    // Nothing deferred from this bonus, so only salary is matched: 5% of 2,000.
-    expect(matchByMonth([p], rules)).toEqual({ '2026-06': 100 });
-    // Defer 3% of the bonus: salary still at 5% (250 of 2,000 is over the cap), bonus at 3%.
-    const deferred = parsePayslip(withExtras.replace('Bonus Def 401k 0.00 100.00', 'Bonus Def 401k 30.00 130.00'));
-    expect(deferred.bonus).toEqual({ pay: { current: 1000, ytd: 3000 }, retirement: { current: 30, ytd: 130 } });
-    expect(matchByMonth([deferred], rules)).toEqual({ '2026-06': 130 });
+    // 5% of salary and bonus (3,000): 250 put in is 8.3%, over the 5% cap.
+    expect(matchByMonth([p], rules)).toEqual({ '2026-06': 150 });
     // A payslip saved before this was kept falls back to gross.
     expect(matchPay({ ...p, matchablePay: undefined })).toBe(3501);
   });

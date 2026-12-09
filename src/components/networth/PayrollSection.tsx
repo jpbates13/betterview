@@ -292,7 +292,7 @@ export default function PayrollSection() {
             <button type="button" className={primaryButtonClass} onClick={saveRules}>Save</button>
             <button type="button" className={secondaryButtonClass} onClick={() => setRuleDraft(null)}>Cancel</button>
           </div>
-          <p className="text-xs text-gray-500">The match is worked out on salary, bonuses and awards from each payslip's earnings, not on reimbursements like tuition, recognition gifts or imputed income. A bonus is matched at what you defer from it (a bonus deferral line like STB or Bonus Def 401k), separately from your salary rate. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
+          <p className="text-xs text-gray-500">The match is worked out on salary, bonuses and awards from each payslip's earnings, not on reimbursements like tuition, recognition gifts or imputed income. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
         </div>
       )}
 

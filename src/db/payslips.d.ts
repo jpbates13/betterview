@@ -18,8 +18,6 @@ export interface Payslip {
   imputed?: number;
   /** Pay the match is figured on (earnings less reimbursements and imputed income); null/absent without earnings lines or on older saves. */
   matchablePay?: Amounts | null;
-  /** Bonus pay and the 401(k) deferral from it, matched apart from salary. */
-  bonus?: { pay: Amounts; retirement: Amounts } | null;
 }
 export interface ParsedPayslip extends Payslip {
   /** Whether the summary adds up to the net payment; null without a summary. */
