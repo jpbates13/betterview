@@ -12,7 +12,7 @@ import type { DbApi } from '../../types';
 const PARTS = [
   { key: 'net', name: 'Take-home pay', color: '#10B981' },
   { key: 'retirement', name: 'Retirement', color: '#8b5cf6' },
-  { key: 'hsa', name: 'HSA', color: '#14b8a6' },
+  { key: 'hsa', name: 'HSA', color: '#0EA5E9' },
   { key: 'other', name: 'Benefits and other deductions', color: '#94A3B8' },
   { key: 'taxes', name: 'Taxes', color: '#F97316' },
 ] as const;
