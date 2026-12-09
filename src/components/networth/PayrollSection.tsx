@@ -241,6 +241,11 @@ export default function PayrollSection() {
         <h3 className="text-sm font-semibold text-gray-700">Employer match</h3>
         {!ruleDraft && <button type="button" className={secondaryButtonClass} onClick={editRules}>{rules.length ? 'Edit' : 'Add the match'}</button>}
       </div>
+      {rules.length > 0 && payslips.some((p) => !p.basePay) && (
+        <p className="text-xs text-amber-700 mb-1">
+          {payslips.filter((p) => !p.basePay).length} saved payslips don't have base pay yet, so their match is figured on gross pay (bonuses and reimbursements included). Load payslips.txt again to fix that.
+        </p>
+      )}
       {!ruleDraft && (rules.length === 0
         ? <p className="text-sm text-gray-500 mb-3">Not set. For example, 50% of what you put in on up to 8% of pay.</p>
         : (
@@ -287,7 +292,7 @@ export default function PayrollSection() {
             <button type="button" className={primaryButtonClass} onClick={saveRules}>Save</button>
             <button type="button" className={secondaryButtonClass} onClick={() => setRuleDraft(null)}>Cancel</button>
           </div>
-          <p className="text-xs text-gray-500">The match is worked out on gross pay, so bonuses and reimbursements count toward it. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
+          <p className="text-xs text-gray-500">The match is worked out on base pay (the regular salary line of each payslip), so bonuses, awards and reimbursements like tuition don't count toward it. A guaranteed share paid the next January counts toward the year it was earned here, and in that January in the monthly savings split.</p>
         </div>
       )}
 

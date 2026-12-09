@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { makeDb } from './testDb.js';
 import {
   checkPayslips, deletePayslip, getMatchRules, getPayslips, matchDeposits, matchOn, parsePayslip, parsePayslips,
-  paycheckBreakdown, payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules, withheldByMonth, matchByMonth, getEmployerHsa, setEmployerHsa,
+  paycheckBreakdown, payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules, withheldByMonth, matchPay, matchByMonth, getEmployerHsa, setEmployerHsa,
 } from '../src/db/payslips.js';
 
 const text = readFileSync(new URL('./fixtures/payslip.txt', import.meta.url), 'utf8');
@@ -95,7 +95,7 @@ describe('the match and payroll saving', () => {
     // (250 + 50 + match 2,000 × 8% = 160) × 26 / 12
     expect(month).toMatchObject({ asOf: '2026-06-19', retirement: 541.67, hsa: 108.33, match: 346.67, total: 996.67 });
     expect(payrollByYear([p], rules)).toEqual([
-      { pending: 0, pendingMonth: '2026-06', year: 2026, asOf: '2026-06-19', complete: false, gross: 26000, retirement: 3350, hsa: 650, match: 2080, employerHsa: 0, total: 6080 },
+      { pending: 0, pendingMonth: '2026-06', year: 2026, asOf: '2026-06-19', complete: false, gross: 26000, retirement: 3350, hsa: 650, match: 1920, employerHsa: 0, total: 5920 },
     ]);
     expect(payrollPerMonth([], rules)).toBeNull();
   });
@@ -123,7 +123,7 @@ describe('the match and payroll saving', () => {
     const hsa = { 2026: 600, 2027: 500 };
     expect(payrollByMonth([p], rules, hsa)).toMatchObject({ '2026-01': 600, '2026-06': total, '2027-01': 500 });
     expect(matchByMonth([p], rules, hsa)).toEqual({ '2026-01': 600, '2026-06': 160, '2027-01': 500 });
-    expect(payrollByYear([p], rules, '2026-12-09', hsa)[0]).toMatchObject({ employerHsa: 600, total: 6080 + 600 });
+    expect(payrollByYear([p], rules, '2026-12-09', hsa)[0]).toMatchObject({ employerHsa: 600, total: 5920 + 600 });
     expect(payrollPerMonth([p], rules, hsa)).toMatchObject({ employerHsa: 50, total: 996.67 + 50 });
     // Taxes and other deductions (not retirement or HSA) are what gross adds back.
     expect(withheldByMonth([old, p, { ...p, payDate: '2026-06-30' }])).toEqual({ months: { '2026-06': 900 }, missing: 1 });
@@ -147,7 +147,8 @@ describe('the match and payroll saving', () => {
     // 250 + 50 + 100 matched in June; the 3% (60) lands in January 2027.
     expect(payrollByMonth([p], january)).toEqual({ '2026-06': 400, '2027-01': 60 });
     const [year] = payrollByYear([p], january, '2026-12-07');
-    expect(year).toMatchObject({ match: 2080, pending: 780, pendingMonth: '2027-01' });
+    // Year to date on base pay (24,000; the 2,000 bonus doesn't count): 5% + 3%.
+    expect(year).toMatchObject({ match: 1920, pending: 720, pendingMonth: '2027-01' });
     expect(payrollByYear([p], january, '2027-02-01')[0].pending).toBe(0);
   });
 
@@ -195,5 +196,24 @@ describe('employer HSA contribution', () => {
     await expect(setEmployerHsa(db, { 2026: 'lots' })).rejects.toThrow('dollars');
     await setEmployerHsa(db, {});
     expect(await getEmployerHsa(db)).toEqual({});
+  });
+});
+
+describe('match on base pay', () => {
+  it('figures the match on regular salary, not bonuses or reimbursements', () => {
+    const withExtras = text
+      .replace('Gross Earnings 2,000.00 26,000.00', 'Gross Earnings 2,500.00 26,500.00')
+      .replace('Annual Bonus 2,000.00', 'Annual Bonus 2,000.00\nTuition Reimb 500.00 500.00\nGroup Life Adj 1.00 13.00');
+    const p = parsePayslip(withExtras);
+    expect(p.basePay).toEqual({ current: 2000, ytd: 24000 });
+    expect(matchPay(p)).toBe(2000);
+    const rules = [{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 0 }];
+    // 5% of the 2,000 salary, not of the 2,500 gross.
+    expect(matchByMonth([p], rules)).toEqual({ '2026-06': 100 });
+    // A payslip saved before base pay was kept falls back to gross.
+    expect(matchPay({ ...p, basePay: undefined })).toBe(2500);
+    // An off-cycle bonus run has no base pay, so no match.
+    const bonusRun = { ...p, basePay: { current: 0, ytd: 24000 } };
+    expect(matchByMonth([bonusRun], rules)).toEqual({});
   });
 });

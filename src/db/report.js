@@ -4,7 +4,7 @@ import { getAnalyticsSettingsConfig, getCategoryNetSpending, getSpendingTrend, g
 import { detectRecurringCharges, getTagSummary, savingsRate } from './features.js';
 import { getLoanOrigin, getLoanRate, getNetWorthGoal, getNetWorthView } from './netWorth.js';
 import { bandTotals, loanSchedule, loanSeries, monthlyChanges, valueOn, viewTotals } from './netWorthSeries.js';
-import { getMatchRules, getPayslips, matchParts, paycheckBreakdown, payrollByMonth } from './payslips.js';
+import { getMatchRules, getPayslips, matchParts, matchPay, paycheckBreakdown, payrollByMonth } from './payslips.js';
 import { round2 } from './sql.js';
 import { transactionStatus } from '../transactionsCsv.js';
 import { todayIso } from '../dates.js';
@@ -115,7 +115,7 @@ export async function buildReport(db, { start, end, today = todayIso() }) {
   // ── Payroll ──
   const slipsInRange = slips.filter((p) => p.payDate >= start && p.payDate <= end);
   const payslips = slipsInRange.map((p) => {
-    const parts = matchParts(rules, p.payDate, p.gross.current, p.retirement.current);
+    const parts = matchParts(rules, p.payDate, matchPay(p), p.retirement.current);
     return {
       payDate: p.payDate, periodStart: p.periodStart, periodEnd: p.periodEnd, gross: p.gross.current, imputed: p.imputed ?? 0,
       taxes: p.taxes, retirement: p.retirement.current, hsa: p.hsa.current, net: p.net,
