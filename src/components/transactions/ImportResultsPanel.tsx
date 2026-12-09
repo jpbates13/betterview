@@ -4,8 +4,8 @@ import type { ImportSummary } from '../../types';
 
 interface ImportResultsPanelProps {
   summary: ImportSummary;
-  isFilteringToBatch: boolean;
-  onToggleFilter: () => void;
+  /** Opens the Transactions page showing only what this import added. */
+  onShowRows: () => void;
   onUndo: () => Promise<void>;
   onDismiss: () => void;
 }
@@ -25,7 +25,7 @@ const Stat = ({ label, value, tone = 'gray' }: { label: string; value: number; t
   );
 };
 
-export default function ImportResultsPanel({ summary, isFilteringToBatch, onToggleFilter, onUndo, onDismiss }: ImportResultsPanelProps) {
+export default function ImportResultsPanel({ summary, onShowRows, onUndo, onDismiss }: ImportResultsPanelProps) {
   const [isUndoing, setIsUndoing] = useState(false);
   const [showSkipped, setShowSkipped] = useState(summary.skipped.length > 0 && summary.skipped.length <= 5);
   // "unreadable date "x"" and "unreadable date "y"" are one kind of problem; show each kind once.
@@ -112,14 +112,11 @@ export default function ImportResultsPanel({ summary, isFilteringToBatch, onTogg
       <div className="mt-4 flex flex-wrap gap-2">
         {summary.inserted > 0 && (
           <button
-            onClick={onToggleFilter}
-            aria-pressed={isFilteringToBatch}
-            className={`inline-flex items-center px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${isFilteringToBatch
-              ? 'bg-primary-600 text-white border-primary-600 hover:bg-primary-700'
-              : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
+            onClick={onShowRows}
+            className="inline-flex items-center px-3 py-2 rounded-lg border text-sm font-medium transition-colors bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
           >
             <Filter className="h-4 w-4 mr-2" />
-            {isFilteringToBatch ? 'Showing only these rows' : 'Show only these rows'}
+            See these rows in Transactions
           </button>
         )}
         {summary.inserted > 0 && (
