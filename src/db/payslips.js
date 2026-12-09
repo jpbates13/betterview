@@ -332,6 +332,28 @@ export function payrollByMonth(payslips, rules) {
 }
 
 /**
+ * What payslips take out of pay that isn't saving (taxes, benefits and other deductions),
+ * by pay month. With the payroll saving and the take-home pay that reaches the bank it adds
+ * back up to gross pay plus the match, for a gross savings rate. Payslips saved before taxes
+ * were kept are left out and counted in `missing`.
+ */
+export function withheldByMonth(payslips) {
+  const months = {};
+  let missing = 0;
+  for (const p of payslips) {
+    if (p.taxes === null || p.taxes === undefined || p.net === null || p.net === undefined) {
+      missing += 1;
+      continue;
+    }
+    const pay = p.gross.current - (p.imputed ?? 0);
+    const withheld = pay - p.retirement.current - p.hsa.current - p.net;
+    const month = p.payDate.slice(0, 7);
+    months[month] = round2((months[month] ?? 0) + withheld);
+  }
+  return { months, missing };
+}
+
+/**
  * Where the pay went, by month (`by: 'month'`) or year: pay (gross less imputed income),
  * taxes, retirement, HSA, other deductions (benefits and the rest) and net pay, plus the
  * match (and `matchLater`, its guaranteed share that lands the next January). Payslips

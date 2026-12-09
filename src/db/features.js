@@ -495,14 +495,85 @@ export async function getYearSummary(db, year) {
 // Income, net spending and savings rate per month for the last `months` months
 // (ending with the month containing `today`), using the same rules as getYearSummary:
 // income is included "Income" rows; spending is net of reimbursements, as in the category breakdown.
-export async function getMonthlySavingsRate(db, { months = 12, today = todayIso() } = {}) {
-  await bootstrapSchema(db);
-  const [year, month] = today.split('-').map(Number);
-  const keys = [];
-  for (let i = months - 1; i >= 0; i -= 1) {
-    const d = new Date(Date.UTC(year, month - 1 - i, 1));
-    keys.push(d.toISOString().slice(0, 7));
+const shiftMonth = (month, by) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+};
+
+const monthSpan = (from, to) => {
+  const [fy, fm] = from.split('-').map(Number);
+  const [ty, tm] = to.split('-').map(Number);
+  return (ty - fy) * 12 + (tm - fm) + 1;
+};
+
+export const SAVINGS_PERIODS = ['6m', 'ytd', '1y', '2y', '3y', '5y', 'all', 'custom'];
+const MAX_SAVINGS_MONTHS = 240;
+
+/**
+ * The months (YYYY-MM, inclusive) a savings-rate period covers, ending this month unless it's
+ * a custom range. "All" starts at your first transaction; custom ranges are put in order and
+ * capped at 20 years.
+ */
+export function savingsPeriodMonths(period, { today = todayIso(), firstMonth = null, from = null, to = null } = {}) {
+  const now = today.slice(0, 7);
+  const back = (n) => ({ from: shiftMonth(now, -(n - 1)), to: now });
+  let range;
+  switch (period) {
+    case '6m': range = back(6); break;
+    case 'ytd': range = { from: `${now.slice(0, 4)}-01`, to: now }; break;
+    case '2y': range = back(24); break;
+    case '3y': range = back(36); break;
+    case '5y': range = back(60); break;
+    case 'all': range = { from: firstMonth && firstMonth < now ? firstMonth : now, to: now }; break;
+    case 'custom': {
+      const a = /^\d{4}-\d{2}$/.test(from || '') ? from : now;
+      const b = /^\d{4}-\d{2}$/.test(to || '') ? to : now;
+      range = a <= b ? { from: a, to: b } : { from: b, to: a };
+      break;
+    }
+    default: range = back(12);
   }
+  if (monthSpan(range.from, range.to) > MAX_SAVINGS_MONTHS) range.from = shiftMonth(range.to, -(MAX_SAVINGS_MONTHS - 1));
+  return range;
+}
+
+/**
+ * Savings rate on gross pay: what was saved (payroll saving included) over everything earned
+ * before taxes and deductions. `withheld` is what payslips took out that isn't saving (taxes,
+ * benefits); it counts as earned but not saved.
+ */
+export const grossSavingsRate = (income, spent, payroll = 0, withheld = 0) => savingsRate(income + withheld, spent + withheld, payroll);
+
+/**
+ * Adds the running savings rate to a month series: everything saved so far in the series over
+ * everything that came in so far (payroll saving included when a month carries it, and gross
+ * when it carries `withheld`). It settles where single months swing, and its last value is the
+ * rate for the whole period.
+ */
+export function withCumulativeSavingsRate(series) {
+  let income = 0;
+  let spent = 0;
+  let payroll = 0;
+  let withheld = 0;
+  return series.map((p) => {
+    income += p.income;
+    spent += p.spent;
+    payroll += p.payroll ?? 0;
+    withheld += p.withheld ?? 0;
+    return {
+      ...p,
+      cumulativeSaved: round2(income + payroll - spent),
+      cumulativeRate: income > 0 ? grossSavingsRate(income, spent, payroll, withheld) : null,
+    };
+  });
+}
+
+export async function getMonthlySavingsRate(db, { months = 12, today = todayIso(), from = null, to = null } = {}) {
+  await bootstrapSchema(db);
+  const last = to ?? today.slice(0, 7);
+  const count = from ? monthSpan(from, last) : months;
+  const keys = [];
+  for (let i = count - 1; i >= 0; i -= 1) keys.push(shiftMonth(last, -i));
   if (keys.length === 0) return [];
   // The same month figures as the Analytics trend: included Income rows in, spending net of
   // reimbursements (a linked one in its expense's month) out.

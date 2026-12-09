@@ -353,3 +353,47 @@ describe('split payments that set money aside', () => {
     expect(await f.getSplitSetAside(db, { start: '2026-03-01', end: '2026-03-31' })).toBeNull();
   });
 });
+
+describe('savings rate periods and cumulative rate', () => {
+  it('works out the months each period covers', () => {
+    const today = '2026-03-10';
+    expect(f.savingsPeriodMonths('6m', { today })).toEqual({ from: '2025-10', to: '2026-03' });
+    expect(f.savingsPeriodMonths('1y', { today })).toEqual({ from: '2025-04', to: '2026-03' });
+    expect(f.savingsPeriodMonths('ytd', { today })).toEqual({ from: '2026-01', to: '2026-03' });
+    expect(f.savingsPeriodMonths('3y', { today })).toEqual({ from: '2023-04', to: '2026-03' });
+    expect(f.savingsPeriodMonths('all', { today, firstMonth: '2021-06' })).toEqual({ from: '2021-06', to: '2026-03' });
+    expect(f.savingsPeriodMonths('all', { today, firstMonth: null })).toEqual({ from: '2026-03', to: '2026-03' });
+    expect(f.savingsPeriodMonths('custom', { today, from: '2025-09', to: '2025-02' })).toEqual({ from: '2025-02', to: '2025-09' });
+    expect(f.savingsPeriodMonths('all', { today, firstMonth: '1990-01' }).from).toBe('2006-04');
+  });
+
+  it('runs a cumulative rate alongside the monthly one', () => {
+    const rows = f.withCumulativeSavingsRate([
+      { income: 1000, spent: 500 },
+      { income: 0, spent: 200 },
+      { income: 1000, spent: 1300, payroll: 100 },
+    ]);
+    expect(rows[0].cumulativeRate).toBeCloseTo(0.5);
+    expect(rows[1].cumulativeRate).toBeCloseTo(0.3);
+    expect(rows[2].cumulativeRate).toBeCloseTo((2100 - 2000) / 2100);
+    expect(rows[2].cumulativeSaved).toBe(100);
+    expect(f.withCumulativeSavingsRate([{ income: 0, spent: 50 }])[0].cumulativeRate).toBeNull();
+    // Gross: taxes and deductions count as earned but not saved.
+    expect(f.grossSavingsRate(1000, 600, 200, 300)).toBeCloseTo(600 / 1500);
+    const gross = f.withCumulativeSavingsRate([
+      { income: 1000, spent: 600, payroll: 200, withheld: 300 },
+      { income: 1000, spent: 1000, payroll: 200, withheld: 300 },
+    ]);
+    expect(gross[1].cumulativeRate).toBeCloseTo(800 / 3000);
+  });
+
+  it('loads a from/to month range', async () => {
+    const db = await freshDb();
+    await tx(db, '2025-11-15', 'PAYCHECK', 3000, 'Income');
+    await tx(db, '2026-01-20', 'RENT', -1500, 'Housing');
+    const series = await f.getMonthlySavingsRate(db, { from: '2025-11', to: '2026-01' });
+    expect(series.map((m) => m.month)).toEqual(['2025-11', '2025-12', '2026-01']);
+    expect(series[0].income).toBe(3000);
+    expect(series[2].spent).toBe(1500);
+  });
+});

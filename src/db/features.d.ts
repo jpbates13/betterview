@@ -57,7 +57,17 @@ export function deleteAccountBalance(db: DbApi, id: number): Promise<void>;
 
 export function savingsRate(income: number, spent: number, payroll?: number): number | null;
 export function getYearSummary(db: DbApi, year: number): Promise<YearSummary>;
-export function getMonthlySavingsRate(db: DbApi, options?: { months?: number; today?: string }): Promise<MonthlySavings[]>;
+export function getMonthlySavingsRate(db: DbApi, options?: { months?: number; today?: string; from?: string | null; to?: string | null }): Promise<MonthlySavings[]>;
+export type SavingsPeriod = '6m' | 'ytd' | '1y' | '2y' | '3y' | '5y' | 'all' | 'custom';
+export const SAVINGS_PERIODS: SavingsPeriod[];
+export function savingsPeriodMonths(
+  period: SavingsPeriod,
+  options?: { today?: string; firstMonth?: string | null; from?: string | null; to?: string | null },
+): { from: string; to: string };
+export function grossSavingsRate(income: number, spent: number, payroll?: number, withheld?: number): number | null;
+export function withCumulativeSavingsRate<T extends { income: number; spent: number; payroll?: number; withheld?: number }>(
+  series: T[],
+): (T & { cumulativeSaved: number; cumulativeRate: number | null })[];
 export function getCategoryNames(db: DbApi): Promise<string[]>;
 export function getPossibleDuplicates(db: DbApi): Promise<DuplicatePair[]>;
 export interface BrokenSplit { id: number; date: string; description: string; account: string; amount: number; parts: number; partCount: number; missing: number }

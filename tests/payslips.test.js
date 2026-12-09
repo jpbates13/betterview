@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { makeDb } from './testDb.js';
 import {
   checkPayslips, deletePayslip, getMatchRules, getPayslips, matchDeposits, matchOn, parsePayslip, parsePayslips,
-  paycheckBreakdown, payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules,
+  paycheckBreakdown, payrollByMonth, payrollByYear, payrollPerMonth, savePayslip, savePayslips, setMatchRules, withheldByMonth,
 } from '../src/db/payslips.js';
 
 const text = readFileSync(new URL('./fixtures/payslip.txt', import.meta.url), 'utf8');
@@ -114,6 +114,8 @@ describe('the match and payroll saving', () => {
     // A guaranteed share paid the next January is in the match and also called out.
     const january = [{ from: '2026-01-01', rate: 100, upTo: 5, guaranteed: 3, paid: 'january' }];
     expect(paycheckBreakdown([p], january).rows[0]).toMatchObject({ match: 160, matchLater: 60 });
+    // Taxes and other deductions (not retirement or HSA) are what gross adds back.
+    expect(withheldByMonth([old, p, { ...p, payDate: '2026-06-30' }])).toEqual({ months: { '2026-06': 900 }, missing: 1 });
   });
 
   it('adds up the match paycheck by paycheck when the whole year is saved', () => {

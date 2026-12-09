@@ -41,6 +41,7 @@ export function payrollByYear(payslips: Payslip[], rules: MatchRule[], today?: s
   year: number; asOf: string; complete: boolean; gross: number; retirement: number; hsa: number; match: number; total: number;
 }>;
 export function payrollByMonth(payslips: Payslip[], rules: MatchRule[]): Record<string, number>;
+export function withheldByMonth(payslips: Payslip[]): { months: Record<string, number>; missing: number };
 export function matchDeposits(payslips: Payslip[], deposits: { id: number; date: string; amount: number }[]): {
   matched: { payDate: string; depositId: number; date: string }[];
   unmatched: string[];
