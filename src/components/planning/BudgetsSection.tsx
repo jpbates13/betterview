@@ -102,6 +102,7 @@ export default function BudgetsSection() {
 
   return (
     <Section
+      id="budgets"
       icon={Target}
       title="Budgets"
       description="Monthly spending per category, net of reimbursements linked to those expenses."

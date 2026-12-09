@@ -140,6 +140,7 @@ export default function SavingsRateSection() {
 
   return (
     <Section
+      id="savings-rate"
       icon={PiggyBank}
       title="Savings rate"
       description={counting
