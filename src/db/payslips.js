@@ -331,6 +331,20 @@ export function payrollByMonth(payslips, rules) {
   return months;
 }
 
+/** The employer match alone, by the month it's paid (the payroll saving's match share). */
+export function matchByMonth(payslips, rules) {
+  const months = {};
+  const add = (month, amount) => {
+    if (amount) months[month] = round2((months[month] ?? 0) + amount);
+  };
+  for (const p of payslips) {
+    const parts = matchParts(rules, p.payDate, p.gross.current, p.retirement.current);
+    add(p.payDate.slice(0, 7), parts.matched);
+    add(parts.guaranteedMonth, parts.guaranteed);
+  }
+  return months;
+}
+
 /**
  * What payslips take out of pay that isn't saving (taxes, benefits and other deductions),
  * by pay month. With the payroll saving and the take-home pay that reaches the bank it adds

@@ -7,14 +7,14 @@ import {
   getMonthlySavingsRate, getYearSummary, grossSavingsRate, savingsPeriodMonths, SAVINGS_PERIODS, withCumulativeSavingsRate,
 } from '../../db/features.js';
 import type { SavingsPeriod } from '../../db/features.js';
-import { getFirstTransactionDate, getMatchRules, getPayslips, payrollByMonth, withheldByMonth } from '../../db/payslips.js';
+import { getFirstTransactionDate, getMatchRules, getPayslips, matchByMonth, payrollByMonth, withheldByMonth } from '../../db/payslips.js';
 import { Empty, ErrorNote, Kpi, Loading, Section } from './ui';
 import { money, moneyWhole, monthLabel, percent, todayIso, useDbData } from './shared';
 import type { DbApi, MonthlySavings } from '../../types';
 
 type Data = {
   series: MonthlySavings[]; yearIncome: number; yearSpent: number;
-  payroll: Record<string, number>; withheld: Record<string, number>; withheldMissing: number;
+  payroll: Record<string, number>; match: Record<string, number>; withheld: Record<string, number>; withheldMissing: number;
 };
 
 const INCOME_COLOR = '#10B981';
@@ -60,6 +60,7 @@ export default function SavingsRateSection() {
   const [choice, setChoice] = useState<StoredPeriod>(() => readStoredPeriod(today));
   const { period } = choice;
   const [withPayroll, setWithPayroll] = useState(true);
+  const [withMatch, setWithMatch] = useState(true);
   useEffect(() => {
     try {
       localStorage.setItem(PERIOD_KEY, JSON.stringify(choice));
@@ -79,39 +80,44 @@ export default function SavingsRateSection() {
     const withheld = withheldByMonth(payslips);
     return {
       series, yearIncome: year.income, yearSpent: year.netSpent,
-      payroll: payrollByMonth(payslips, rules), withheld: withheld.months, withheldMissing: withheld.missing,
+      payroll: payrollByMonth(payslips, rules), match: matchByMonth(payslips, rules), withheld: withheld.months, withheldMissing: withheld.missing,
     };
   }, [period, choice.from, choice.to, today]);
-  const { data, isLoading, error } = useDbData(load, { series: [], yearIncome: 0, yearSpent: 0, payroll: {}, withheld: {}, withheldMissing: 0 } as Data);
+  const { data, isLoading, error } = useDbData(load, { series: [], yearIncome: 0, yearSpent: 0, payroll: {}, match: {}, withheld: {}, withheldMissing: 0 } as Data);
 
   // Payroll saving (retirement, HSA and match from payslips) never reaches the bank, so
   // it's added to both what came in and what was saved.
   const hasPayroll = Object.keys(data.payroll).length > 0;
   const counting = hasPayroll && withPayroll;
+  // The match only matters when payroll saving counts. Left out, it's neither earned nor saved.
+  const hasMatch = Object.keys(data.match).length > 0;
+  const matchCounts = counting && withMatch;
   // Gross (on pay before taxes and deductions) is drawn alongside when payslips carry taxes.
-  // Payroll saving is always part of gross pay; with "Count payroll saving" off it counts as
-  // earned but not saved, so the gross rate is bank saving over gross pay.
+  // Your own payroll saving is always part of gross pay; with "Count payroll saving" off it
+  // counts as earned but not saved, so the gross rate is bank saving over gross pay.
   const hasGross = hasPayroll && Object.keys(data.withheld).length > 0;
   const rate = grossSavingsRate;
+  const matchIn = (m: string) => data.match[m] ?? 0;
+  const ownIn = (m: string) => (data.payroll[m] ?? 0) - matchIn(m);
+  const payrollIn = (m: string) => (counting ? ownIn(m) + (matchCounts ? matchIn(m) : 0) : 0);
+  const withheldIn = (m: string) => (data.withheld[m] ?? 0) + (counting ? 0 : ownIn(m));
   const series = withCumulativeSavingsRate(data.series.map((p) => {
-    const payroll = counting ? data.payroll[p.month] ?? 0 : 0;
+    const payroll = payrollIn(p.month);
     return { ...p, payroll, saved: p.saved + payroll, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll) : null };
   }));
   const grossSeries = hasGross
     ? withCumulativeSavingsRate(data.series.map((p) => {
-      const payslipSaving = data.payroll[p.month] ?? 0;
-      const payroll = counting ? payslipSaving : 0;
-      const withheld = (data.withheld[p.month] ?? 0) + (counting ? 0 : payslipSaving);
+      const payroll = payrollIn(p.month);
+      const withheld = withheldIn(p.month);
       return { ...p, payroll, withheld, savingsRate: p.income > 0 ? rate(p.income, p.spent, payroll, withheld) : null };
     }))
     : [];
   const year = today.slice(0, 4);
-  const sumYear = (byMonth: Record<string, number>) => Object.entries(byMonth).filter(([m]) => m.startsWith(year)).reduce((sum, [, v]) => sum + v, 0);
-  const yearPayroll = counting ? sumYear(data.payroll) : 0;
+  const yearMonths = [...new Set([...Object.keys(data.payroll), ...Object.keys(data.withheld)])].filter((m) => m.startsWith(year));
+  const sumYear = (fn: (m: string) => number) => yearMonths.reduce((sum, m) => sum + fn(m), 0);
+  const yearPayroll = sumYear(payrollIn);
   const yearRate = data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll) : null;
-  const yearGross = hasGross && data.yearIncome > 0
-    ? rate(data.yearIncome, data.yearSpent, yearPayroll, sumYear(data.withheld) + (counting ? 0 : sumYear(data.payroll)))
-    : null;
+  const yearGross = hasGross && data.yearIncome > 0 ? rate(data.yearIncome, data.yearSpent, yearPayroll, sumYear(withheldIn)) : null;
 
   const current = series[series.length - 1];
   const first = series[0];
@@ -148,7 +154,7 @@ export default function SavingsRateSection() {
       icon={PiggyBank}
       title="Savings rate"
       description={counting
-        ? 'Share of take-home pay plus payroll saving (retirement, HSA and match from your payslips) left after spending.'
+        ? `Share of take-home pay plus payroll saving (retirement and HSA${matchCounts ? ' and the employer match' : ''} from your payslips) left after spending.`
         : 'Share of income left after spending. Uses the same income and spending rules as Analytics.'}
       action={(
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -156,6 +162,12 @@ export default function SavingsRateSection() {
           <label className="inline-flex items-center gap-1.5 text-xs text-gray-600">
             <input type="checkbox" checked={withPayroll} onChange={(e) => setWithPayroll(e.target.checked)} />
             Count payroll saving
+          </label>
+        )}
+        {hasPayroll && hasMatch && (
+          <label className={`inline-flex items-center gap-1.5 text-xs ${counting ? 'text-gray-600' : 'text-gray-400'}`}>
+            <input type="checkbox" checked={withMatch && counting} disabled={!counting} onChange={(e) => setWithMatch(e.target.checked)} />
+            Include employer match
           </label>
         )}
         <div className="inline-flex bg-gray-100 p-1 rounded-lg" role="group" aria-label="Period shown">
@@ -262,7 +274,7 @@ export default function SavingsRateSection() {
           </div>
           <p className="text-xs text-gray-500 mt-2">
             Cumulative is everything saved since {first ? monthLabel(first.month, 'long') : 'the start'} over everything that came in, so it settles where single months swing. Its last point is the period figure above. Months with no income have no monthly rate.
-            {hasGross && ` Gross is on pay before taxes and deductions, plus the match: it adds back what payslips took out${counting ? '' : ', with payroll saving counted as pay but not as saved'}; income that never shows on a payslip counts as it reached the bank.`}
+            {hasGross && ` Gross is on pay before taxes and deductions${matchCounts ? ', plus the match' : ''}: it adds back what payslips took out${counting ? '' : ', with payroll saving counted as pay but not as saved'}; income that never shows on a payslip counts as it reached the bank.`}
             {hasGross && data.withheldMissing > 0 && ` ${data.withheldMissing} payslip${data.withheldMissing === 1 ? ' was' : 's were'} saved before taxes were kept, so ${data.withheldMissing === 1 ? 'its' : 'their'} taxes are missing here; re-import payslips.txt to fill them in.`}
           </p>
         </>
