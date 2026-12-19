@@ -30,6 +30,7 @@ function PayTooltip({ active, payload }: { active?: boolean; payload?: { payload
       {[...PARTS].reverse().map((part) => (
         <p key={part.key} className="text-gray-600">{part.name} {money(row[part.key])}</p>
       ))}
+      {row.nonpayroll > 0 && <p className="text-gray-600">Also paid with the check, not pay (like an expense reimbursement) {money(row.nonpayroll)}</p>}
       {row.match > 0 && <p className="text-gray-600">Employer match on top {money(row.match)}{row.matchLater > 0 ? `, ${money(row.matchLater)} of it paid next January` : ''}</p>}
     </div>
   );
@@ -116,7 +117,8 @@ export default function PaycheckSection() {
             </ResponsiveContainer>
           </div>
           <p className="mt-1 text-xs text-gray-500">
-            Pay is gross pay less imputed income (like group life insurance), which is taxed but never paid to you. Months with three paychecks show taller bars.
+            Pay is gross pay less imputed income (like group life insurance), which is taxed but never paid to you. Months with three paychecks show taller bars. Money paid with a check that isn't pay, like an expense reimbursement, is left out of take-home.
+            {payslips.some((p) => p.nonpayroll === undefined) && ` ${payslips.filter((p) => p.nonpayroll === undefined).length} payslips were saved before those payments were kept, so any that came with them is counted as take-home and makes benefits look smaller; load payslips.txt again to fix that.`}
             {months.missing > 0 && ` ${months.missing} payslip${months.missing === 1 ? ' was' : 's were'} saved before taxes were kept and ${months.missing === 1 ? "isn't" : "aren't"} shown; import them again to include them.`}
           </p>
 

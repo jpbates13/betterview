@@ -18,6 +18,8 @@ export interface Payslip {
   imputed?: number;
   /** Pay the match is figured on (earnings less reimbursements and imputed income); null/absent without earnings lines or on older saves. */
   matchablePay?: Amounts | null;
+  /** Non-payroll payment paid with the check (like an expense reimbursement); in net but not pay. Absent on older saves. */
+  nonpayroll?: number;
 }
 export interface ParsedPayslip extends Payslip {
   /** Whether the summary adds up to the net payment; null without a summary. */
@@ -49,6 +51,7 @@ export function payrollByYear(payslips: Payslip[], rules: MatchRule[], today?: s
 }>;
 export function payrollByMonth(payslips: Payslip[], rules: MatchRule[], employerHsa?: Record<string, number>): Record<string, number>;
 export function matchByMonth(payslips: Payslip[], rules: MatchRule[], employerHsa?: Record<string, number>): Record<string, number>;
+export function takeHome(p: Payslip): number;
 export function withheldByMonth(payslips: Payslip[]): { months: Record<string, number>; missing: number };
 export function matchDeposits(payslips: Payslip[], deposits: { id: number; date: string; amount: number }[]): {
   matched: { payDate: string; depositId: number; date: string }[];
@@ -56,7 +59,7 @@ export function matchDeposits(payslips: Payslip[], deposits: { id: number; date:
 };
 export function getDeposits(db: DbApi, range: { start: string; end: string }): Promise<{ id: number; date: string; amount: number }[]>;
 export interface PaycheckRow {
-  key: string; paychecks: number; pay: number; taxes: number; retirement: number; hsa: number; other: number; net: number; match: number; matchLater: number;
+  key: string; paychecks: number; pay: number; taxes: number; retirement: number; hsa: number; other: number; net: number; nonpayroll: number; match: number; matchLater: number;
 }
 export function paycheckBreakdown(payslips: Payslip[], rules: MatchRule[], options?: { by?: 'month' | 'year' }): { rows: PaycheckRow[]; missing: number };
 export function getFirstTransactionDate(db: DbApi): Promise<string | null>;

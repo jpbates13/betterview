@@ -119,6 +119,9 @@ export function parsePayslip(text) {
     // payslip lists earnings; null otherwise.
     matchablePay,
     net: summary.net ?? null,
+    // Money paid with the check that isn't pay (like an expense reimbursement): it's in the
+    // net payment, so it's taken back out before working out what the deductions were.
+    nonpayroll: summary.nonpayroll ?? 0,
     // For where the pay went: taxes, and imputed income (in gross but never paid).
     taxes: summary.taxes ?? null,
     imputed: summary.imputed ?? 0,
@@ -200,8 +203,8 @@ export async function getPayslips(db) {
     : [];
 }
 
-const stored = ({ id, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net = null, taxes = null, imputed = 0, matchablePay = null }) => ({
-  id: id ?? payDate, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net, taxes, imputed, matchablePay,
+const stored = ({ id, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net = null, taxes = null, imputed = 0, matchablePay = null, nonpayroll = 0 }) => ({
+  id: id ?? payDate, payDate, periodStart, periodEnd, periods, salary, gross, retirement, hsa, net, taxes, imputed, matchablePay, nonpayroll,
 });
 
 /**
@@ -411,6 +414,12 @@ export function matchByMonth(payslips, rules, employerHsa = {}) {
 }
 
 /**
+ * The part of a payslip's net payment that came out of pay: net less any non-payroll
+ * payment (an expense reimbursement paid with the check), which isn't pay at all.
+ */
+export const takeHome = (p) => p.net - (p.nonpayroll ?? 0);
+
+/**
  * What payslips take out of pay that isn't saving (taxes, benefits and other deductions),
  * by pay month. With the payroll saving and the take-home pay that reaches the bank it adds
  * back up to gross pay plus the match, for a gross savings rate. Payslips saved before taxes
@@ -425,7 +434,7 @@ export function withheldByMonth(payslips) {
       continue;
     }
     const pay = p.gross.current - (p.imputed ?? 0);
-    const withheld = pay - p.retirement.current - p.hsa.current - p.net;
+    const withheld = pay - p.retirement.current - p.hsa.current - takeHome(p);
     const month = p.payDate.slice(0, 7);
     months[month] = round2((months[month] ?? 0) + withheld);
   }
@@ -447,16 +456,17 @@ export function paycheckBreakdown(payslips, rules, { by = 'month' } = {}) {
       continue;
     }
     const key = by === 'year' ? p.payDate.slice(0, 4) : p.payDate.slice(0, 7);
-    const row = rows.get(key) ?? { key, paychecks: 0, pay: 0, taxes: 0, retirement: 0, hsa: 0, other: 0, net: 0, match: 0, matchLater: 0 };
+    const row = rows.get(key) ?? { key, paychecks: 0, pay: 0, taxes: 0, retirement: 0, hsa: 0, other: 0, net: 0, nonpayroll: 0, match: 0, matchLater: 0 };
     const pay = p.gross.current - (p.imputed ?? 0);
     row.paychecks += 1;
     row.pay += pay;
     row.taxes += p.taxes;
     row.retirement += p.retirement.current;
     row.hsa += p.hsa.current;
-    row.net += p.net;
+    row.net += takeHome(p);
+    row.nonpayroll += p.nonpayroll ?? 0;
     // Whatever's left: benefits, insurance and other deductions.
-    row.other += pay - p.taxes - p.retirement.current - p.hsa.current - p.net;
+    row.other += pay - p.taxes - p.retirement.current - p.hsa.current - takeHome(p);
     // The match each paycheck earns; a guaranteed share paid the next January is counted
     // here too, and also kept in `matchLater` so it can be told apart.
     const parts = slipMatchParts(rules, p);
