@@ -107,7 +107,7 @@ describe('the match and payroll saving', () => {
     const { rows, missing } = paycheckBreakdown([old, p, { ...p, payDate: '2026-06-30' }], rules);
     // Pay 1,999 = taxes 400 + retirement 250 + HSA 50 + other 50 + net 1,249; match 100 + 60.
     expect(rows).toEqual([
-      { key: '2026-06', paychecks: 2, pay: 3998, taxes: 800, retirement: 500, hsa: 100, other: 100, net: 2498, match: 320, matchLater: 0 },
+      { key: '2026-06', paychecks: 2, pay: 3998, taxes: 800, retirement: 500, hsa: 100, other: 100, net: 2498, nonpayroll: 0, match: 320, matchLater: 0 },
     ]);
     expect(missing).toBe(1);
     expect(paycheckBreakdown([p], rules, { by: 'year' }).rows[0]).toMatchObject({ key: '2026', pay: 1999 });
@@ -127,6 +127,22 @@ describe('the match and payroll saving', () => {
     expect(payrollPerMonth([p], rules, hsa)).toMatchObject({ employerHsa: 50, total: 996.67 + 50 });
     // Taxes and other deductions (not retirement or HSA) are what gross adds back.
     expect(withheldByMonth([old, p, { ...p, payDate: '2026-06-30' }])).toEqual({ months: { '2026-06': 900 }, missing: 1 });
+  });
+
+  it("keeps an expense reimbursement paid with the check out of take-home and benefits", () => {
+    const withExpense = parsePayslip(text
+      .replace('Net Payment 1,249.00 16,237.00', 'Nonpayroll Payment 300.00 300.00\nNet Payment 1,549.00 16,537.00'));
+    expect(withExpense).toMatchObject({ net: 1549, nonpayroll: 300, balanced: true });
+    // Same split as without it: other 50, take-home 1,249, with the 300 called out.
+    expect(paycheckBreakdown([withExpense], rules).rows[0]).toMatchObject({ other: 50, net: 1249, nonpayroll: 300 });
+    expect(withheldByMonth([withExpense]).months['2026-06']).toBe(450);
+  });
+
+  it('saves the non-payroll payment with the payslip', async () => {
+    const db = await makeDb();
+    const p = parsePayslip(text.replace('Net Payment 1,249.00 16,237.00', 'Nonpayroll Payment 100.00 100.00\nNet Payment 1,349.00 16,337.00'));
+    await savePayslip(db, p);
+    expect((await getPayslips(db))[0]).toMatchObject({ net: 1349, nonpayroll: 100 });
   });
 
   it('adds up the match paycheck by paycheck when the whole year is saved', () => {
