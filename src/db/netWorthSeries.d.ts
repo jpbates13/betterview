@@ -2,7 +2,7 @@ import type { NetWorthAccount, NetWorthCategory, NetWorthHistoryPoint, NetWorthW
 
 type AnyPoint = NetWorthHistoryPoint | NetWorthWithOutside;
 
-export interface Band { key: string; color: string }
+export interface Band { key: string; color: string; debt?: boolean }
 export const BANDS: Band[];
 export function bandTotals(point: AnyPoint): Record<string, number>;
 export function categorySeries(history: ReadonlyArray<AnyPoint>): {

@@ -334,7 +334,7 @@ export default function NetWorthChart({ history }: { history: NetWorthWithOutsid
                   key={b.key}
                   type="monotone"
                   dataKey={b.key}
-                  stackId="bands"
+                  stackId={b.debt ? 'debts' : 'assets'}
                   stroke="#fff"
                   strokeWidth={1}
                   fill={b.color}
