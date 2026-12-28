@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, growthOutlook, loanSchedule, unifyAccounts, withoutHomeEquity, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
+  BANDS, accountKey, accountSeries, amortize, applyCategoryOverrides, bandTotals, growthOutlook, loanSchedule, unifyAccounts, withoutHomeEquity, withOutsideCategories, categorySeries, changeBetween, loanSeries, monthlyChanges, project, rangeStart, trendPerMonth,
   valueOn, viewTotals, yearSummaries,
 } from '../src/db/netWorthSeries.js';
 
@@ -52,6 +52,12 @@ describe('net worth series', () => {
     expect(rows.map((r) => r.date)).toEqual(['2026-01-01', '2026-04-01']);
     expect(bands.map((x) => x.key)).toEqual(['Cash equivalents', 'Investments', 'Real estate', 'Outside Fidelity', 'Credit cards', 'Loans']);
     expect(rows[1]).toMatchObject({ Investments: 12000, Loans: -79000, netWorth: b.netWorth });
+  });
+
+  it('marks debt bands so a $0 debt stacks at zero, not on top of the assets', () => {
+    const { bands } = categorySeries([a, b]);
+    expect(bands.filter((x) => x.debt).map((x) => x.key)).toEqual(['Credit cards', 'Loans']);
+    expect(BANDS.filter((x) => x.debt).map((x) => x.key)).toEqual(['Credit cards', 'Loans', 'Other debts']);
   });
 
   it('breaks the change between two snapshots down by category and account', () => {

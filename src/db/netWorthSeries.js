@@ -2,16 +2,21 @@
 // category, changes between two dates, and one account's balances over time. Pure functions.
 import { round2 } from './sql.js';
 
-/** The category bands, in stacking order, with fixed colors so a band keeps its color. */
+/**
+ * The category bands, in stacking order, with fixed colors so a band keeps its color.
+ * `debt` bands stack below zero and the rest above it. The chart keeps the two sides in
+ * separate stacks, so a debt that is $0 on some dates stays at zero instead of jumping to
+ * the top of the assets.
+ */
 export const BANDS = [
   { key: 'Cash equivalents', color: '#00b894' },
   { key: 'Investments', color: '#257de0' },
   { key: 'Real estate', color: '#f47230' },
   { key: 'Other assets', color: '#6a4ce2' },
   { key: 'Outside Fidelity', color: '#ee7fac' },
-  { key: 'Credit cards', color: '#ec4647' },
-  { key: 'Loans', color: '#f2a600' },
-  { key: 'Other debts', color: '#008a17' },
+  { key: 'Credit cards', color: '#ec4647', debt: true },
+  { key: 'Loans', color: '#f2a600', debt: true },
+  { key: 'Other debts', color: '#008a17', debt: true },
 ];
 const KNOWN = new Set(BANDS.map((b) => b.key));
 
